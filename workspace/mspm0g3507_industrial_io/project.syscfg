@@ -1,0 +1,57 @@
+/**
+ * TI SysConfig script generated 1:1 from MSP Low Code Studio
+ * Project: mspm0g3507_industrial_io.mlc
+ * Target:  MSPM0G3507SRHB (VQFN-32)
+ * DRC:     0 error(s), 0 warning(s)
+ */
+const SYSCTL = scripting.addModule("/ti/driverlib/SYSCTL");
+SYSCTL.clockTreeEn = true;
+SYSCTL.forceDefaultClkConfig = true;
+SYSCTL.MCLKSource = "HSCLK";
+SYSCTL.HSCLKSource = "SYSPLL";
+
+const GPIO = scripting.addModule("/ti/driverlib/GPIO", {}, false);
+const GPIO1 = GPIO.addInstance();
+GPIO1.$name = "Pin_Sensor_In";
+GPIO1.associatedPins.create(1);
+GPIO1.associatedPins[0].$name = "PIN_0";
+GPIO1.associatedPins[0].assignedPort = "PORTA";
+GPIO1.associatedPins[0].assignedPin = "24";
+GPIO1.associatedPins[0].direction = "INPUT";
+const GPIO2 = GPIO.addInstance();
+GPIO2.$name = "Pin_LED_RED";
+GPIO2.associatedPins.create(1);
+GPIO2.associatedPins[0].$name = "PIN_0";
+GPIO2.associatedPins[0].assignedPort = "PORTA";
+GPIO2.associatedPins[0].assignedPin = "12";
+GPIO2.associatedPins[0].direction = "INPUT";
+const GPIO3 = GPIO.addInstance();
+GPIO3.$name = "Pin_UART_TX";
+GPIO3.associatedPins.create(1);
+GPIO3.associatedPins[0].$name = "PIN_0";
+GPIO3.associatedPins[0].assignedPort = "PORTA";
+GPIO3.associatedPins[0].assignedPin = "10";
+GPIO3.associatedPins[0].direction = "INPUT";
+
+const VREF = scripting.addModule("/ti/driverlib/VREF");
+VREF.basicIntVolt = "DL_VREF_BUFCONFIG_OUTPUT_1_4V";
+const ADC_1 = scripting.addModule("/ti/driverlib/ADC12").addInstance();
+ADC_1.$name = "ADC_1";
+ADC_1.peripheral.$assign = "ADC0";
+ADC_1.adcMem0chansel = "DL_ADC12_INPUT_CHAN_2";
+const Opamp_1 = scripting.addModule("/ti/driverlib/OPA").addInstance();
+Opamp_1.$name = "Opamp_1";
+Opamp_1.peripheral.$assign = "OPA0";
+Opamp_1.cfg0Gain = "4";
+const PWM_1 = scripting.addModule("/ti/driverlib/PWM").addInstance();
+PWM_1.$name = "PWM_1";
+PWM_1.peripheral.$assign = "TIMA0";
+const UART_TX_1 = scripting.addModule("/ti/driverlib/UART").addInstance();
+UART_TX_1.$name = "UART_TX_1";
+UART_TX_1.peripheral.$assign = "UART0";
+UART_TX_1.targetBaudRate = 115200;
+
+/* Active Pin Assignments (3) */
+/* PA10 -> UART0_TX (Serial Debug) */
+/* PA12 -> TIMA0_C0 (LED Red) */
+/* PA24 -> OPA0_IN0+ (Sensor Input) */

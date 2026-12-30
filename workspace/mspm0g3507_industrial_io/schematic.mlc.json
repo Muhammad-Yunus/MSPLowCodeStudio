@@ -1,0 +1,287 @@
+{
+  "nodes": [
+    {
+      "id": "pin_sensor_in",
+      "type": "pin_analog_in",
+      "label": "Pin_Sensor_In",
+      "subtitle": "[PA24 / OPA0_IN0+]",
+      "x": 32,
+      "y": 112,
+      "params": {
+        "pin": "PA24",
+        "signal": "OPA0_IN0+",
+        "comment": "Sensor Input"
+      },
+      "pin": "PA24",
+      "peripheral": "OPA0",
+      "signal": "OPA0_IN0+",
+      "direction": "INPUT"
+    },
+    {
+      "id": "opamp_1",
+      "type": "opa",
+      "label": "Opamp_1",
+      "x": 192,
+      "y": 80,
+      "params": {
+        "instance": "OPA0",
+        "mode": "PGA",
+        "gain": "4",
+        "railToRail": true,
+        "gbwp": "HIGH"
+      },
+      "peripheral": "OPA0"
+    },
+    {
+      "id": "vref_1",
+      "type": "vref",
+      "label": "Vref 1.4V",
+      "x": 240,
+      "y": 224,
+      "params": {
+        "voltage": "1.4V"
+      }
+    },
+    {
+      "id": "vss_1",
+      "type": "vss_gnd",
+      "label": "Vss_1",
+      "x": 320,
+      "y": 272,
+      "params": {
+        "netName": "VSS"
+      }
+    },
+    {
+      "id": "adc_1",
+      "type": "adc12",
+      "label": "ADC_1",
+      "x": 400,
+      "y": 80,
+      "params": {
+        "instance": "ADC0",
+        "channel": 2,
+        "resolution": "12-bit",
+        "vrefSource": "VREF_INTERNAL",
+        "sampleTimeNs": 500,
+        "averaging": "1",
+        "enableIrq": true
+      },
+      "peripheral": "ADC0"
+    },
+    {
+      "id": "clock_1",
+      "type": "sysclock",
+      "label": "Clock_1",
+      "x": 192,
+      "y": 352,
+      "params": {
+        "source": "SYSPLL",
+        "mclkMhz": 80
+      },
+      "peripheral": "SYSCTL"
+    },
+    {
+      "id": "filter_1",
+      "type": "filter_lp",
+      "label": "Filter_1",
+      "x": 400,
+      "y": 256,
+      "params": {
+        "topology": "BIQUAD_IIR",
+        "cutoffHz": 500,
+        "sampleRateHz": 10000,
+        "alphaQ15": 4096
+      }
+    },
+    {
+      "id": "compare_1",
+      "type": "compare",
+      "label": "Compare_1",
+      "x": 608,
+      "y": 256,
+      "params": {
+        "operator": ">",
+        "threshold": 2048,
+        "hysteresis": 0
+      }
+    },
+    {
+      "id": "isr_threshold",
+      "type": "isr_event",
+      "label": "ISR_Threshold_Done",
+      "x": 784,
+      "y": 320,
+      "params": {
+        "handlerCode": "DL_UART_Main_transmitData(UART_TX_1_INST, '!');"
+      }
+    },
+    {
+      "id": "pwm_1",
+      "type": "pwm_timer",
+      "label": "PWM_1",
+      "x": 400,
+      "y": 416,
+      "params": {
+        "instance": "TIMA0",
+        "freqHz": 10000,
+        "dutyPct": 50,
+        "alignMode": "EDGE",
+        "ccChannel": "CC0"
+      },
+      "peripheral": "TIMA0"
+    },
+    {
+      "id": "pin_led_red",
+      "type": "pin_pwm_out",
+      "label": "Pin_LED_RED",
+      "subtitle": "[PA12 / TIMA0_C0]",
+      "x": 608,
+      "y": 448,
+      "params": {
+        "pin": "PA12",
+        "signal": "TIMA0_C0",
+        "comment": "LED Red"
+      },
+      "pin": "PA12",
+      "peripheral": "TIMA0",
+      "signal": "TIMA0_C0",
+      "direction": "OUTPUT"
+    },
+    {
+      "id": "uart_tx_1",
+      "type": "uart",
+      "label": "UART_TX_1",
+      "x": 400,
+      "y": 560,
+      "params": {
+        "instance": "UART0",
+        "baudRate": "115200",
+        "dataBits": "8",
+        "parity": "NONE",
+        "stopBits": "1"
+      },
+      "peripheral": "UART0"
+    },
+    {
+      "id": "pin_uart_tx",
+      "type": "pin_uart",
+      "label": "Pin_UART_TX",
+      "subtitle": "[PA10 / UART0_TX]",
+      "x": 608,
+      "y": 592,
+      "params": {
+        "pin": "PA10",
+        "signal": "UART0_TX",
+        "comment": "Serial Debug"
+      },
+      "pin": "PA10",
+      "peripheral": "UART0",
+      "signal": "UART0_TX",
+      "direction": "OUTPUT"
+    }
+  ],
+  "edges": [
+    {
+      "id": "e_pin_opa",
+      "sourceNodeId": "pin_sensor_in",
+      "sourcePortId": "out",
+      "targetNodeId": "opamp_1",
+      "targetPortId": "in_pos",
+      "domain": "analog"
+    },
+    {
+      "id": "e_opa_adc",
+      "sourceNodeId": "opamp_1",
+      "sourcePortId": "out",
+      "targetNodeId": "adc_1",
+      "targetPortId": "v_in_pos",
+      "domain": "analog"
+    },
+    {
+      "id": "e_vss_adc_neg",
+      "sourceNodeId": "vss_1",
+      "sourcePortId": "gnd",
+      "targetNodeId": "adc_1",
+      "targetPortId": "v_in_neg",
+      "domain": "power"
+    },
+    {
+      "id": "e_vref_adc",
+      "sourceNodeId": "vref_1",
+      "sourcePortId": "out",
+      "targetNodeId": "adc_1",
+      "targetPortId": "vref",
+      "domain": "power"
+    },
+    {
+      "id": "e_adc_filter",
+      "sourceNodeId": "adc_1",
+      "sourcePortId": "data",
+      "targetNodeId": "filter_1",
+      "targetPortId": "in",
+      "domain": "digital"
+    },
+    {
+      "id": "e_clk_filter",
+      "sourceNodeId": "clock_1",
+      "sourcePortId": "clk",
+      "targetNodeId": "filter_1",
+      "targetPortId": "clk",
+      "domain": "clock"
+    },
+    {
+      "id": "e_clk_pwm",
+      "sourceNodeId": "clock_1",
+      "sourcePortId": "clk",
+      "targetNodeId": "pwm_1",
+      "targetPortId": "clk",
+      "domain": "clock"
+    },
+    {
+      "id": "e_clk_uart",
+      "sourceNodeId": "clock_1",
+      "sourcePortId": "clk",
+      "targetNodeId": "uart_tx_1",
+      "targetPortId": "clk",
+      "domain": "clock"
+    },
+    {
+      "id": "e_filter_compare",
+      "sourceNodeId": "filter_1",
+      "sourcePortId": "out",
+      "targetNodeId": "compare_1",
+      "targetPortId": "in",
+      "domain": "digital"
+    },
+    {
+      "id": "e_compare_isr",
+      "sourceNodeId": "compare_1",
+      "sourcePortId": "isr",
+      "targetNodeId": "isr_threshold",
+      "targetPortId": "in",
+      "domain": "isr"
+    },
+    {
+      "id": "e_pwm_led",
+      "sourceNodeId": "pwm_1",
+      "sourcePortId": "pwm0",
+      "targetNodeId": "pin_led_red",
+      "targetPortId": "in",
+      "domain": "digital"
+    },
+    {
+      "id": "e_uart_pin",
+      "sourceNodeId": "uart_tx_1",
+      "sourcePortId": "tx",
+      "targetNodeId": "pin_uart_tx",
+      "targetPortId": "in",
+      "domain": "comm"
+    }
+  ],
+  "viewport": {
+    "x": 16,
+    "y": 16,
+    "zoom": 1
+  }
+}

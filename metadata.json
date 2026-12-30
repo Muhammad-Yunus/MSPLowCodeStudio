@@ -1,0 +1,6 @@
+{
+  "name": "MSP Low Code Studio",
+  "description": "Local-first PSoC Creator-style visual schematic and low-code embedded IDE for WeAct Studio MSPM0G3507SRHB with real CCS 21.0.0, SysConfig, and hardware probe integration.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

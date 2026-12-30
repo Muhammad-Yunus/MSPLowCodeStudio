@@ -1,0 +1,276 @@
+export type SignalDomain = 'analog' | 'digital' | 'clock' | 'power' | 'isr' | 'comm';
+
+export type PortDirection = 'in' | 'out';
+
+export type ProbeType = 'jlink' | 'openocd' | 'cmsis_dap' | 'stlink' | 'xds110' | 'uart_bsl';
+
+export type ViewMode = 'node' | 'split' | 'code';
+
+export type SchematicTool = 'select' | 'wire' | 'probe';
+
+export type InspectorTab = 'properties' | 'board';
+
+export type BottomTab = 'output' | 'terminal' | 'problems' | 'telemetry';
+
+export type ComponentCategoryId =
+  | 'pins'
+  | 'analog'
+  | 'clock_timers'
+  | 'digital_logic'
+  | 'filter_dsp'
+  | 'communication'
+  | 'code_control';
+
+export interface PortDef {
+  id: string;
+  label: string;
+  direction: PortDirection;
+  domain: SignalDomain;
+  yOffset: number; // relative Y from node top
+  side: 'left' | 'right' | 'top' | 'bottom';
+  xOffset?: number;
+}
+
+export type BlockTheme = 'yellow' | 'blue' | 'green' | 'purple' | 'minimal_pin' | 'minimal_vref' | 'minimal_gnd' | 'minimal_isr';
+
+export interface ParamFieldDef {
+  key: string;
+  label: string;
+  type: 'text' | 'number' | 'select' | 'code' | 'pin' | 'boolean';
+  options?: { value: string; label: string }[];
+  unit?: string;
+  min?: number;
+  max?: number;
+}
+
+export interface ComponentDef {
+  type: string;
+  name: string;
+  shortName: string;
+  category: ComponentCategoryId;
+  description: string;
+  width: number;
+  height: number;
+  theme: BlockTheme;
+  symbol:
+    | 'adc'
+    | 'opa'
+    | 'dac'
+    | 'comp'
+    | 'vref'
+    | 'gnd'
+    | 'clock'
+    | 'timer'
+    | 'pwm'
+    | 'systick'
+    | 'dma'
+    | 'rtc'
+    | 'pin_in'
+    | 'pin_out'
+    | 'pin_analog'
+    | 'pin_pwm'
+    | 'pin_comm'
+    | 'and'
+    | 'or'
+    | 'not'
+    | 'compare'
+    | 'ctrl_reg'
+    | 'stat_reg'
+    | 'filter'
+    | 'mathacl'
+    | 'pid'
+    | 'uart'
+    | 'i2c'
+    | 'spi'
+    | 'mcan'
+    | 'isr'
+    | 'rtos_task'
+    | 'delay'
+    | 'custom_c';
+  ports: PortDef[];
+  defaultParams: Record<string, string | number | boolean>;
+  paramSchema: ParamFieldDef[];
+  peripheralPrefix?: string;
+}
+
+export interface SchematicNode {
+  id: string;
+  type: string;
+  label: string;
+  subtitle?: string;
+  x: number;
+  y: number;
+  params: Record<string, string | number | boolean>;
+  pin?: string;
+  peripheral?: string;
+  signal?: string;
+  direction?: 'INPUT' | 'OUTPUT' | 'BIDIR';
+}
+
+export interface SchematicEdge {
+  id: string;
+  sourceNodeId: string;
+  sourcePortId: string;
+  targetNodeId: string;
+  targetPortId: string;
+  domain: SignalDomain;
+  label?: string;
+  waypoints?: { x: number; y: number }[];
+}
+
+export interface SchematicViewport {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+export interface SchematicGraph {
+  nodes: SchematicNode[];
+  edges: SchematicEdge[];
+  viewport: SchematicViewport;
+}
+
+export interface PinAssignmentRecord {
+  id?: number;
+  projectId: string;
+  pinName: string;
+  peripheral: string;
+  signal: string;
+  direction: string;
+  label: string;
+  isLocked: boolean;
+}
+
+export interface SettingsRecord {
+  id: number;
+  ccsPath: string;
+  sdkPath: string;
+  sysconfigPath: string;
+  workspaceDir: string;
+  defaultProbe: ProbeType;
+  swdClockKhz: number;
+  jlinkPath: string;
+  openocdPath: string;
+  dslitePath: string;
+  bslCliPath: string;
+  uartPort: string;
+  uartBaud: number;
+  updatedAt: string;
+}
+
+export interface ProjectSummary {
+  id: string;
+  name: string;
+  slug: string;
+  targetMcu: string;
+  workspacePath: string;
+  lastOpenedAt: string;
+  createdAt: string;
+}
+
+export interface GeneratedFiles {
+  configC: string;
+  configH: string;
+  mainC: string;
+  syscfg: string;
+}
+
+export interface ProjectDetail extends ProjectSummary {
+  schematic: SchematicGraph;
+  pinAssignments: PinAssignmentRecord[];
+  generatedFiles: GeneratedFiles;
+  updatedAt: string;
+}
+
+export interface ProblemEntry {
+  id: string;
+  severity: 'error' | 'warning' | 'info';
+  source: 'drc' | 'sysconfig' | 'compiler' | 'linker' | 'probe' | 'pin_planner';
+  message: string;
+  code?: string;
+  file?: string;
+  line?: number;
+  column?: number;
+  pin?: string;
+  nodeId?: string;
+  edgeId?: string;
+}
+
+export interface BuildMetrics {
+  status: 'IDLE' | 'BUILDING' | 'SUCCESS' | 'FAILED' | 'TOOLCHAIN_MISSING';
+  flashUsedBytes: number | null;
+  flashTotalBytes: number;
+  sramUsedBytes: number | null;
+  sramTotalBytes: number;
+  errors: number;
+  warnings: number;
+  lastBuildAt: string | null;
+  elfPath: string | null;
+  hexPath: string | null;
+}
+
+export interface LogMessage {
+  id: string;
+  timestamp: string;
+  channel: 'output' | 'terminal' | 'telemetry';
+  stream: 'stdout' | 'stderr' | 'info' | 'command' | 'error';
+  text: string;
+  projectId?: string;
+}
+
+export interface DetectedToolchain {
+  platform: string;
+  ccsPath: string;
+  tiarmclangPath: string;
+  sysconfigPath: string;
+  sdkPath: string;
+  jlinkPath: string;
+  openocdPath: string;
+  dslitePath: string;
+  bslCliPath: string;
+  detected: Record<string, boolean>;
+}
+
+export interface BoardPinDef {
+  pinName: string; // e.g., 'PA25', 'GND', '5V', '3V3', 'NRST'
+  silkLabel: string; // label printed on PCB
+  side: 'left' | 'right' | 'swd';
+  index: number;
+  isGpio: boolean;
+  functions: string[];
+  imgX: number; // percentage X on real board image (0..100)
+  imgY: number; // percentage Y on real board image (0..100)
+}
+
+export interface DiskFileEntry {
+  name: string;
+  relativePath: string;
+  sizeBytes: number;
+  kind: 'source' | 'header' | 'syscfg' | 'schematic' | 'build' | 'other';
+  directory: string;
+}
+
+export interface ValidatePinsResponse {
+  success: boolean;
+  invokedCli: boolean;
+  conflicts: ProblemEntry[];
+  warnings: ProblemEntry[];
+  rawOutput: string;
+  missingTool?: string;
+}
+
+export interface BuildResponse {
+  success: boolean;
+  metrics: BuildMetrics;
+  problems: ProblemEntry[];
+  rawOutput: string;
+  missingTool?: string;
+}
+
+export interface FlashResponse {
+  success: boolean;
+  probe: ProbeType;
+  command: string;
+  rawOutput: string;
+  missingTool?: string;
+}
