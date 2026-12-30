@@ -28,7 +28,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   if (!selectedNode && !selectedEdge) {
     return (
       <div className="p-4 text-[12px] text-[#57606a]">
-        <p className="font-semibold text-[#1f2328] mb-1">No Selection</p>
+        <p className="font-semibold text-[#000000] mb-1">No Selection</p>
         <p>Select any block or wire on the schematic canvas to inspect and edit its real MSPM0G3507SRHB configuration.</p>
       </div>
     );
@@ -40,7 +40,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
       <div className="p-3 space-y-3 text-[12px] overflow-y-auto h-full">
         <div className="border-b border-[#d0d7de] pb-2 flex items-center justify-between">
           <div>
-            <div className="font-semibold text-[#1f2328]">Signal Wire</div>
+            <div className="font-semibold text-[#000000]">Signal Wire</div>
             <div className="font-mono text-[11px] text-[#57606a]">{selectedEdge.id}</div>
           </div>
           <button
@@ -73,23 +73,23 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
         <div className="space-y-1.5">
           <div className="flex justify-between">
             <span className="text-[#57606a]">Domain</span>
-            <span className="font-mono font-medium uppercase text-[#1f2328]">{selectedEdge.domain}</span>
+            <span className="font-mono font-medium uppercase text-[#000000]">{selectedEdge.domain}</span>
           </div>
           <div className="flex justify-between">
             <span className="text-[#57606a]">From</span>
-            <span className="font-mono text-[#1f2328]">
+            <span className="font-mono text-[#000000]">
               {selectedEdge.sourceNodeId}.{selectedEdge.sourcePortId}
             </span>
           </div>
           <div className="flex justify-between">
             <span className="text-[#57606a]">To</span>
-            <span className="font-mono text-[#1f2328]">
+            <span className="font-mono text-[#000000]">
               {selectedEdge.targetNodeId}.{selectedEdge.targetPortId}
             </span>
           </div>
           <div className="flex justify-between">
             <span className="text-[#57606a]">Routing</span>
-            <span className="text-[#1f2328]">90° Orthogonal (16px Grid)</span>
+            <span className="text-[#000000]">90° Orthogonal (16px Grid)</span>
           </div>
         </div>
       </div>
@@ -111,7 +111,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
     <div className="p-3 space-y-3 text-[12px] overflow-y-auto h-full">
       <div className="border-b border-[#d0d7de] pb-2 flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="font-semibold text-[#1f2328] truncate">{def?.name || node.type}</div>
+          <div className="font-semibold text-[#000000] truncate">{def?.name || node.type}</div>
           <div className="text-[11px] text-[#57606a] mt-0.5">{def?.description}</div>
         </div>
         <button
@@ -156,7 +156,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           type="text"
           value={node.label}
           onChange={(e) => onUpdateNode(node.id, { label: e.target.value })}
-          className="w-full px-2 py-1 text-[12px] font-mono border border-[#d0d7de] bg-white focus:outline-none focus:border-[#0969da]"
+          className="w-full px-2 py-1 text-[12px] font-mono border border-[#d0d7de] bg-white focus:outline-none focus:border-[#CC0000]"
         />
       </label>
 
@@ -186,7 +186,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                     params: { ...node.params, pin: nextPin, signal: nextSig },
                   });
                 }}
-                className="w-full px-2 py-1 text-[12px] font-mono border border-[#d0d7de] bg-white focus:outline-none focus:border-[#0969da]"
+                className="w-full px-2 py-1 text-[12px] font-mono border border-[#d0d7de] bg-white focus:outline-none focus:border-[#CC0000]"
               >
                 {pinOptions.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -206,7 +206,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                     params: { ...node.params, signal: nextSig },
                   });
                 }}
-                className="w-full px-2 py-1 text-[12px] font-mono border border-[#d0d7de] bg-white focus:outline-none focus:border-[#0969da]"
+                className="w-full px-2 py-1 text-[12px] font-mono border border-[#d0d7de] bg-white focus:outline-none focus:border-[#CC0000]"
               >
                 {validSignals.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -219,7 +219,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               <select
                 value={String(rawVal ?? '')}
                 onChange={(e) => onUpdateNodeParam(node.id, field.key, e.target.value)}
-                className="w-full px-2 py-1 text-[12px] border border-[#d0d7de] bg-white focus:outline-none focus:border-[#0969da]"
+                className="w-full px-2 py-1 text-[12px] border border-[#d0d7de] bg-white focus:outline-none focus:border-[#CC0000]"
               >
                 {field.options?.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -243,7 +243,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                     onUpdateNodeParam(node.id, field.key, e.target.value);
                   }
                 }}
-                className="w-full px-2 py-1 text-[12px] font-mono border border-[#d0d7de] bg-white focus:outline-none focus:border-[#0969da]"
+                className="w-full px-2 py-1 text-[12px] font-mono border border-[#d0d7de] bg-white focus:outline-none focus:border-[#CC0000]"
               />
             )}
             {field.type === 'number' && (
@@ -253,7 +253,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 min={field.min}
                 max={field.max}
                 onChange={(e) => onUpdateNodeParam(node.id, field.key, Number(e.target.value))}
-                className="w-full px-2 py-1 text-[12px] font-mono tabular-nums border border-[#d0d7de] bg-white focus:outline-none focus:border-[#0969da]"
+                className="w-full px-2 py-1 text-[12px] font-mono tabular-nums border border-[#d0d7de] bg-white focus:outline-none focus:border-[#CC0000]"
               />
             )}
             {field.type === 'boolean' && (
@@ -264,7 +264,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   onChange={(e) => onUpdateNodeParam(node.id, field.key, e.target.checked)}
                   className="h-3.5 w-3.5 border border-[#d0d7de]"
                 />
-                <span className="text-[11px] text-[#1f2328]">{Boolean(rawVal) ? 'Enabled' : 'Disabled'}</span>
+                <span className="text-[11px] text-[#000000]">{Boolean(rawVal) ? 'Enabled' : 'Disabled'}</span>
               </div>
             )}
             {field.type === 'code' && (
@@ -272,7 +272,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 rows={4}
                 value={String(rawVal ?? '')}
                 onChange={(e) => onUpdateNodeParam(node.id, field.key, e.target.value)}
-                className="w-full px-2 py-1.5 text-[11px] font-mono border border-[#d0d7de] bg-[#f8fafc] focus:outline-none focus:border-[#0969da]"
+                className="w-full px-2 py-1.5 text-[11px] font-mono border border-[#d0d7de] bg-[#f8fafc] focus:outline-none focus:border-[#CC0000]"
               />
             )}
           </label>

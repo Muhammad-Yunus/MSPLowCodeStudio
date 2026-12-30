@@ -13,6 +13,7 @@
 param(
     [string]$CcsPath = "",
     [string]$SdkPath = "",
+    [string]$WorkspaceDir = "",
     [switch]$SkipBuild,
     [switch]$NonInteractive,
     [string]$LogFile = ""
@@ -60,6 +61,7 @@ $script:Resolved = [ordered]@{
     DSLite          = ""
     SdkPath         = ""
     SdkVersion      = ""
+    WorkspaceDir    = ""
     JLink           = ""
     OpenOCD         = ""
 }
@@ -565,23 +567,42 @@ function Install-AndBuildApp {
         Write-Log "WARN" "Skipped lint and build (-SkipBuild)."
     }
 
-    Write-Log "INFO" "Saving verified CCS toolchain paths to local SQLite settings..."
+    Write-Log "INFO" "Validating external project workspace directory (outside app folder)..."
     $dataDir = Join-Path $ScriptDir "data"
-    $wsDir   = Join-Path $ScriptDir "workspace"
+    $wsRaw = if ([string]::IsNullOrWhiteSpace($WorkspaceDir)) {
+        Join-Path $env:USERPROFILE "MSP Low-Code Studio Workspace"
+    } else {
+        Normalize-UserPath $WorkspaceDir
+    }
+    if ([string]::IsNullOrWhiteSpace($wsRaw)) {
+        throw "Invalid -WorkspaceDir path provided."
+    }
+    $absWs  = [System.IO.Path]::GetFullPath($wsRaw).TrimEnd('\', '/')
+    $absApp = [System.IO.Path]::GetFullPath($ScriptDir).TrimEnd('\', '/')
+    if ($absWs.ToLowerInvariant() -eq $absApp.ToLowerInvariant() -or
+        $absWs.ToLowerInvariant().StartsWith($absApp.ToLowerInvariant() + "\")) {
+        throw "Workspace directory MUST be outside the application folder ($absApp). Got: $absWs"
+    }
     New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
-    New-Item -ItemType Directory -Path $wsDir -Force | Out-Null
+    New-Item -ItemType Directory -Path $absWs -Force | Out-Null
+    $script:Resolved.WorkspaceDir = $absWs
+    Write-Log "OK" "External project workspace: $absWs"
 
+    Write-Log "INFO" "Saving verified CCS toolchain paths and external workspace to local SQLite settings..."
     $env:MLC_CCS_PATH      = $script:Resolved.CcsRoot
     $env:MLC_SDK_PATH      = $script:Resolved.SdkPath
     $env:MLC_SYSCFG_PATH   = $script:Resolved.SysconfigCli
     $env:MLC_DSLITE_PATH   = $script:Resolved.DSLite
     $env:MLC_JLINK_PATH    = $script:Resolved.JLink
     $env:MLC_OPENOCD_PATH  = $script:Resolved.OpenOCD
-    $env:MLC_WORKSPACE_DIR = $wsDir
+    $env:MLC_WORKSPACE_DIR = $absWs
+    $env:MLC_APP_DIR       = $absApp
+    $env:MLC_WS_EXPLICIT   = if ([string]::IsNullOrWhiteSpace($WorkspaceDir)) { "" } else { "1" }
     $env:MLC_DB_PATH       = Join-Path $dataDir "msp_low_code_studio.db"
 
     $nodeScript = @'
 import Database from 'better-sqlite3';
+import path from 'node:path';
 const db = new Database(process.env.MLC_DB_PATH);
 db.pragma('journal_mode = WAL');
 db.exec(`
@@ -603,13 +624,23 @@ db.exec(`
   );
 `);
 const now = new Date().toISOString();
-const existing = db.prepare('SELECT id FROM settings WHERE id = 1').get();
+const norm = (p) => path.resolve(p || '').toLowerCase();
+const appDir = norm(process.env.MLC_APP_DIR || '');
+const isInside = (p) => {
+  const rp = norm(p);
+  return rp === appDir || rp.startsWith(appDir + path.sep);
+};
+const existing = db.prepare('SELECT id, workspace_dir FROM settings WHERE id = 1').get();
 if (existing) {
+  const nextWs = (process.env.MLC_WS_EXPLICIT === '1' || isInside(existing.workspace_dir))
+    ? (process.env.MLC_WORKSPACE_DIR || existing.workspace_dir)
+    : existing.workspace_dir;
   db.prepare(`
     UPDATE settings SET
       ccs_path = ?,
       sdk_path = CASE WHEN ? <> '' THEN ? ELSE sdk_path END,
       sysconfig_path = CASE WHEN ? <> '' THEN ? ELSE sysconfig_path END,
+      workspace_dir = ?,
       dslite_path = CASE WHEN ? <> '' THEN ? ELSE dslite_path END,
       jlink_path = CASE WHEN ? <> '' THEN ? ELSE jlink_path END,
       openocd_path = CASE WHEN ? <> '' THEN ? ELSE openocd_path END,
@@ -619,6 +650,7 @@ if (existing) {
     process.env.MLC_CCS_PATH || '',
     process.env.MLC_SDK_PATH || '', process.env.MLC_SDK_PATH || '',
     process.env.MLC_SYSCFG_PATH || '', process.env.MLC_SYSCFG_PATH || '',
+    nextWs,
     process.env.MLC_DSLITE_PATH || '', process.env.MLC_DSLITE_PATH || '',
     process.env.MLC_JLINK_PATH || '', process.env.MLC_JLINK_PATH || '',
     process.env.MLC_OPENOCD_PATH || '', process.env.MLC_OPENOCD_PATH || '',
@@ -673,6 +705,7 @@ function Write-Summary {
     if ($script:Resolved.SysconfigCli) { Write-Log "OK" "sysconfig_cli.bat    : $($script:Resolved.SysconfigCli)" } else { Write-Log "WARN" "sysconfig_cli.bat    : missing inside CCS" }
     if ($script:Resolved.DSLite)       { Write-Log "OK" "DSLite.exe (XDS110)  : $($script:Resolved.DSLite)" }       else { Write-Log "WARN" "DSLite.exe (XDS110)  : missing inside CCS" }
     if ($script:Resolved.SdkPath)      { Write-Log "OK" "TI MSPM0 SDK         : $($script:Resolved.SdkVersion) ($($script:Resolved.SdkPath))" } else { Write-Log "WARN" "TI MSPM0 SDK         : not configured ($TiSdkUrl)" }
+    Write-Log "OK" "Project Workspace    : $($script:Resolved.WorkspaceDir)"
     Write-Log "INFO" "Optional J-Link      : $(if ($script:Resolved.JLink) { $script:Resolved.JLink } else { 'not found' })"
     Write-Log "INFO" "Optional OpenOCD     : $(if ($script:Resolved.OpenOCD) { $script:Resolved.OpenOCD } else { 'not found' })"
     Write-Log "INFO" "Full trace log       : $LogFile"

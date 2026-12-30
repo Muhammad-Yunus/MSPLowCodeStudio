@@ -48,11 +48,11 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4">
       <div className="w-full max-w-[540px] border border-[#d0d7de] bg-white shadow-[0_8px_24px_rgba(31,35,40,0.18)]">
         <div className="flex items-center justify-between border-b border-[#d0d7de] bg-[#f6f8fa] px-4 py-2.5">
-          <h2 className="text-[13px] font-semibold text-[#1f2328]">Workspace Projects</h2>
+          <h2 className="text-[13px] font-semibold text-[#000000]">Workspace Projects</h2>
           <button
             type="button"
             onClick={onClose}
-            className="p-1 text-[#57606a] hover:text-[#1f2328] hover:bg-[#eaeef2] cursor-pointer"
+            className="p-1 text-[#57606a] hover:text-[#000000] hover:bg-[#eaeef2] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -64,19 +64,19 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
           )}
 
           <form onSubmit={handleCreate} className="space-y-2 border border-[#d0d7de] bg-[#f6f8fa] p-3">
-            <div className="font-medium text-[#1f2328]">Create New MSPM0 Project</div>
+            <div className="font-medium text-[#000000]">Create New MSPM0 Project</div>
             <div className="flex items-center gap-2">
               <input
                 type="text"
                 placeholder="e.g. motor_foc_controller"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="flex-1 px-2.5 py-1.5 font-mono text-[12px] border border-[#d0d7de] bg-white focus:outline-none focus:border-[#0969da]"
+                className="flex-1 px-2.5 py-1.5 font-mono text-[12px] border border-[#d0d7de] bg-white focus:outline-none focus:border-[#CC0000]"
               />
               <button
                 type="submit"
                 disabled={busy || !name.trim()}
-                className="inline-flex items-center gap-1 px-3 py-1.5 text-[12px] font-medium bg-[#0969da] text-white hover:bg-[#0860ca] disabled:opacity-50 cursor-pointer"
+                className="inline-flex items-center gap-1 px-3 py-1.5 text-[12px] font-medium bg-[#CC0000] text-white hover:bg-[#990000] disabled:opacity-50 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" /> Create
               </button>
@@ -88,13 +88,13 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
           </form>
 
           <div>
-            <div className="font-medium text-[#1f2328] mb-1.5">Recent Projects (SQLite + Disk)</div>
+            <div className="font-medium text-[#000000] mb-1.5">Recent Projects (SQLite + Disk)</div>
             <div className="max-h-[220px] overflow-y-auto border border-[#d0d7de] divide-y divide-[#e8ecf0]">
               {projects.map((p) => (
                 <div
                   key={p.id}
                   className={`flex items-center justify-between px-3 py-2 hover:bg-[#f6f8fa] ${
-                    p.id === activeProjectId ? 'bg-[#e8f1fb]' : 'bg-white'
+                    p.id === activeProjectId ? 'bg-[#fdecec]' : 'bg-white'
                   }`}
                 >
                   <button
@@ -105,7 +105,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
                     }}
                     className="flex-1 text-left min-w-0 cursor-pointer"
                   >
-                    <div className="flex items-center gap-1.5 font-medium text-[#1f2328] truncate">
+                    <div className="flex items-center gap-1.5 font-medium text-[#000000] truncate">
                       <FolderOpen className="w-3.5 h-3.5 text-[#57606a] shrink-0" />
                       {p.name}
                     </div>

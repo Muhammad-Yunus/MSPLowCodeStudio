@@ -1,14 +1,22 @@
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { eq } from 'drizzle-orm';
+import fs from 'node:fs';
 import path from 'node:path';
 import { createStarterSchematic, MCU_INFO } from '../../shared/catalog.ts';
 import { extractPinAssignments, generateProjectCode } from '../../shared/generator.ts';
 import * as schema from './schema.ts';
-import { ensureDir, resolveSafeSubpath, writeProjectFilesToDisk } from '../workspace.ts';
+import {
+  ensureDir,
+  getDefaultWorkspaceDir,
+  isPathInsideDir,
+  resolveSafeSubpath,
+  writeProjectFilesToDisk,
+} from '../workspace.ts';
 
-const dataDir = path.resolve(process.cwd(), 'data');
-const defaultWorkspaceDir = path.resolve(process.cwd(), 'workspace');
+const appDir = path.resolve(process.cwd());
+const dataDir = path.join(appDir, 'data');
+const defaultWorkspaceDir = getDefaultWorkspaceDir(appDir);
 ensureDir(dataDir);
 ensureDir(defaultWorkspaceDir);
 
@@ -87,9 +95,35 @@ export function initDatabase(): void {
         updatedAt: now,
       })
       .run();
+  } else if (isPathInsideDir(existingSettings.workspaceDir, appDir)) {
+    db.update(schema.settings)
+      .set({ workspaceDir: defaultWorkspaceDir, updatedAt: now })
+      .where(eq(schema.settings.id, 1))
+      .run();
   }
 
+  const activeSettings = db.select().from(schema.settings).where(eq(schema.settings.id, 1)).get();
+  const targetWorkspaceRoot =
+    activeSettings && !isPathInsideDir(activeSettings.workspaceDir, appDir)
+      ? activeSettings.workspaceDir
+      : defaultWorkspaceDir;
+  ensureDir(targetWorkspaceRoot);
+
+  // Migrate any existing projects whose workspacePath was previously inside the app folder
   const existingProjects = db.select().from(schema.projects).all();
+  for (const proj of existingProjects) {
+    if (isPathInsideDir(proj.workspacePath, appDir)) {
+      const nextProjectDir = resolveSafeSubpath(targetWorkspaceRoot, proj.slug);
+      ensureDir(nextProjectDir);
+      if (fs.existsSync(proj.workspacePath) && path.resolve(proj.workspacePath) !== path.resolve(nextProjectDir)) {
+        fs.cpSync(proj.workspacePath, nextProjectDir, { recursive: true, force: false });
+      }
+      db.update(schema.projects)
+        .set({ workspacePath: nextProjectDir })
+        .where(eq(schema.projects.id, proj.id))
+        .run();
+    }
+  }
   if (existingProjects.length === 0) {
     const starterId = 'mspm0g3507_industrial_io';
     const starterSlug = 'mspm0g3507_industrial_io';

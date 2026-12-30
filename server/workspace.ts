@@ -1,6 +1,39 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { GeneratedFiles, SchematicGraph } from '../shared/types.ts';
+
+export const DEFAULT_WORKSPACE_FOLDER_NAME = 'MSP Low-Code Studio Workspace';
+
+export function isPathInsideDir(targetPath: string, parentDir: string): boolean {
+  const norm = (p: string) =>
+    process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p);
+  const resolvedTarget = norm(targetPath);
+  const resolvedParent = norm(parentDir);
+  return resolvedTarget === resolvedParent || resolvedTarget.startsWith(resolvedParent + path.sep);
+}
+
+export function getDefaultWorkspaceDir(appDir: string = process.cwd()): string {
+  const envOverride = process.env.MLC_WORKSPACE_DIR?.trim();
+  if (envOverride && !isPathInsideDir(envOverride, appDir)) {
+    return path.resolve(envOverride);
+  }
+  const homeCandidate = path.join(os.homedir(), DEFAULT_WORKSPACE_FOLDER_NAME);
+  if (!isPathInsideDir(homeCandidate, appDir)) {
+    return path.resolve(homeCandidate);
+  }
+  return path.resolve(path.dirname(path.resolve(appDir)), DEFAULT_WORKSPACE_FOLDER_NAME);
+}
+
+export function assertWorkspaceOutsideApp(candidateDir: string, appDir: string = process.cwd()): string {
+  const resolved = path.resolve(candidateDir);
+  if (isPathInsideDir(resolved, appDir)) {
+    throw new Error(
+      `Project workspace directory must be outside the application folder (${path.resolve(appDir)}). Choose a folder such as ${getDefaultWorkspaceDir(appDir)}.`
+    );
+  }
+  return resolved;
+}
 
 export function sanitizeSlug(input: string): string {
   const base = input

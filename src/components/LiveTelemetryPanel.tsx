@@ -184,8 +184,8 @@ export const LiveTelemetryPanel: React.FC<LiveTelemetryPanelProps> = ({
             onClick={handleConnect}
             className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium border cursor-pointer whitespace-nowrap ${
               connected
-                ? 'border-[#cf222e] bg-[#ffebe9] text-[#cf222e] hover:bg-[#ffd8d5]'
-                : 'border-[#0969da] bg-[#0969da] text-white hover:bg-[#0860ca]'
+                ? 'border-[#000000] bg-[#000000] text-white hover:bg-[#222222]'
+                : 'border-[#CC0000] bg-[#CC0000] text-white hover:bg-[#990000]'
             }`}
           >
             {connected ? <Unplug className="w-3 h-3" /> : <Plug className="w-3 h-3" />}
@@ -196,7 +196,7 @@ export const LiveTelemetryPanel: React.FC<LiveTelemetryPanelProps> = ({
             value={selectedPort}
             onChange={(e) => setSelectedPort(e.target.value)}
             aria-label="Serial COM port"
-            className="h-6 px-1.5 text-[11px] font-mono border border-[#d0d7de] bg-white text-[#1f2328] min-w-[128px] focus:outline-none focus:border-[#0969da]"
+            className="h-6 px-1.5 text-[11px] font-mono border border-[#d0d7de] bg-white text-[#000000] min-w-[128px] focus:outline-none focus:border-[#CC0000]"
           >
             <option value="">{ports.length === 0 ? 'No OS ports detected' : 'Select COM port...'}</option>
             {ports.map((p) => (
@@ -212,7 +212,7 @@ export const LiveTelemetryPanel: React.FC<LiveTelemetryPanelProps> = ({
             disabled={scanning}
             title="Refresh serial ports"
             aria-label="Refresh serial ports"
-            className="h-6 w-6 flex items-center justify-center border border-[#d0d7de] bg-white text-[#57606a] hover:text-[#1f2328] hover:bg-[#eaeef2] cursor-pointer"
+            className="h-6 w-6 flex items-center justify-center border border-[#d0d7de] bg-white text-[#57606a] hover:text-[#000000] hover:bg-[#eaeef2] cursor-pointer"
           >
             <RefreshCw className={`w-3 h-3 ${scanning ? 'animate-spin' : ''}`} />
           </button>
@@ -222,7 +222,7 @@ export const LiveTelemetryPanel: React.FC<LiveTelemetryPanelProps> = ({
             onChange={(e) => setBaudRate(Number(e.target.value))}
             aria-label="Baud rate"
             disabled={connected}
-            className="h-6 px-1.5 text-[11px] font-mono tabular-nums border border-[#d0d7de] bg-white text-[#1f2328] disabled:opacity-60 focus:outline-none focus:border-[#0969da]"
+            className="h-6 px-1.5 text-[11px] font-mono tabular-nums border border-[#d0d7de] bg-white text-[#000000] disabled:opacity-60 focus:outline-none focus:border-[#CC0000]"
           >
             {BAUD_RATES.map((b) => (
               <option key={b} value={b}>
@@ -235,7 +235,7 @@ export const LiveTelemetryPanel: React.FC<LiveTelemetryPanelProps> = ({
             value={lineEnding}
             onChange={(e) => setLineEnding(e.target.value as 'none' | 'nl' | 'cr' | 'nlcr')}
             aria-label="Line ending"
-            className="h-6 px-1.5 text-[11px] border border-[#d0d7de] bg-white text-[#1f2328] focus:outline-none focus:border-[#0969da]"
+            className="h-6 px-1.5 text-[11px] border border-[#d0d7de] bg-white text-[#000000] focus:outline-none focus:border-[#CC0000]"
           >
             <option value="nlcr">Both NL &amp; CR</option>
             <option value="nl">Newline (\n)</option>
@@ -248,7 +248,7 @@ export const LiveTelemetryPanel: React.FC<LiveTelemetryPanelProps> = ({
           type="button"
           onClick={onClearLogs}
           title="Clear serial monitor"
-          className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] border border-[#d0d7de] bg-white text-[#57606a] hover:text-[#1f2328] hover:bg-[#eaeef2] cursor-pointer"
+          className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] border border-[#d0d7de] bg-white text-[#57606a] hover:text-[#000000] hover:bg-[#eaeef2] cursor-pointer"
         >
           <Trash2 className="w-3 h-3" />
           Clear
@@ -270,8 +270,8 @@ export const LiveTelemetryPanel: React.FC<LiveTelemetryPanelProps> = ({
                   l.stream === 'error' || l.stream === 'stderr'
                     ? 'text-[#cf222e]'
                     : l.stream === 'command'
-                      ? 'text-[#0550ae] font-medium'
-                      : 'text-[#1f2328]'
+                      ? 'text-[#CC0000] font-medium'
+                      : 'text-[#000000]'
                 }
               >
                 {l.text}
@@ -292,11 +292,11 @@ export const LiveTelemetryPanel: React.FC<LiveTelemetryPanelProps> = ({
           value={txInput}
           onChange={(e) => setTxInput(e.target.value)}
           placeholder={`Message (Enter to send via ${baudRate} baud)...`}
-          className="flex-1 h-6 px-2 text-[11.5px] font-mono border border-[#d0d7de] bg-white text-[#1f2328] focus:outline-none focus:border-[#0969da]"
+          className="flex-1 h-6 px-2 text-[11.5px] font-mono border border-[#d0d7de] bg-white text-[#000000] focus:outline-none focus:border-[#CC0000]"
         />
         <button
           type="submit"
-          className="h-6 inline-flex items-center gap-1 px-2.5 text-[11px] font-medium border border-[#d0d7de] bg-white text-[#1f2328] hover:bg-[#e8f1fb] hover:text-[#0969da] hover:border-[#0969da] cursor-pointer whitespace-nowrap"
+          className="h-6 inline-flex items-center gap-1 px-2.5 text-[11px] font-medium border border-[#d0d7de] bg-white text-[#000000] hover:bg-[#fdecec] hover:text-[#CC0000] hover:border-[#CC0000] cursor-pointer whitespace-nowrap"
         >
           <Send className="w-3 h-3" />
           Send

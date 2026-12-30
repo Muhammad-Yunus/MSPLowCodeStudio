@@ -82,7 +82,6 @@ msp-low-code-studio/
 │   ├── index.css                   # Tailwind CSS v4 entry
 │   └── main.tsx                    # React entry point
 ├── data/                           # Local SQLite database (runtime)
-├── workspace/                      # Generated on-disk CCS project folders (runtime)
 ├── server.ts                       # Express REST API, WebSocket server & Vite middleware
 ├── install.sh                      # Linux installer & strict CCS >= 21.0.0 verifier
 ├── install.ps1                     # Windows PowerShell installer & strict CCS >= 21.0.0 verifier
@@ -224,6 +223,7 @@ Examples:
 | :--- | :--- |
 | `--ccs-path <dir>` | Explicit Code Composer Studio root directory (must be `>= 21.0.0`) |
 | `--sdk-path <dir>` | Explicit TI MSPM0 SDK root directory |
+| `--workspace-dir <dir>` | External project workspace directory outside the app folder (default: `~/MSP Low-Code Studio Workspace`) |
 | `--skip-build` | Skip `npm run lint` and `npm run build` |
 | `--non-interactive` | Exit with an error instead of prompting when CCS is missing |
 | `--log-file <file>` | Custom trace log output path (default: `logs/install-linux-<ts>.log`) |
@@ -249,6 +249,7 @@ Examples:
 | :--- | :--- |
 | `-CcsPath <dir>` | Explicit Code Composer Studio root directory (must be `>= 21.0.0`) |
 | `-SdkPath <dir>` | Explicit TI MSPM0 SDK root directory |
+| `-WorkspaceDir <dir>` | External project workspace directory outside the app folder (default: `%USERPROFILE%\MSP Low-Code Studio Workspace`) |
 | `-SkipBuild` | Skip `npm run lint` and `npm run build` |
 | `-NonInteractive` | Exit with an error instead of prompting when CCS is missing |
 | `-LogFile <file>` | Custom trace log output path (default: `logs\install-windows-<ts>.log`) |

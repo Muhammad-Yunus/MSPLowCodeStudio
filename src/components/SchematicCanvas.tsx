@@ -457,7 +457,7 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
           type="button"
           onClick={() => onChangeTool('select')}
           className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-medium border-r border-[#d0d7de] cursor-pointer whitespace-nowrap ${
-            tool === 'select' ? 'bg-[#e8f1fb] text-[#0969da]' : 'text-[#1f2328] hover:bg-[#f3f5f7]'
+            tool === 'select' ? 'bg-[#fdecec] text-[#CC0000]' : 'text-[#000000] hover:bg-[#f3f5f7]'
           }`}
         >
           <MousePointer2 className="w-3.5 h-3.5" />
@@ -467,7 +467,7 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
           type="button"
           onClick={() => onChangeTool('wire')}
           className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-medium border-r border-[#d0d7de] cursor-pointer whitespace-nowrap ${
-            tool === 'wire' ? 'bg-[#e8f1fb] text-[#0969da]' : 'text-[#1f2328] hover:bg-[#f3f5f7]'
+            tool === 'wire' ? 'bg-[#fdecec] text-[#CC0000]' : 'text-[#000000] hover:bg-[#f3f5f7]'
           }`}
         >
           <GitBranch className="w-3.5 h-3.5" />
@@ -477,7 +477,7 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
           type="button"
           onClick={() => onChangeTool('probe')}
           className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-medium cursor-pointer whitespace-nowrap ${
-            tool === 'probe' ? 'bg-[#e8f1fb] text-[#0969da]' : 'text-[#1f2328] hover:bg-[#f3f5f7]'
+            tool === 'probe' ? 'bg-[#fdecec] text-[#CC0000]' : 'text-[#000000] hover:bg-[#f3f5f7]'
           }`}
         >
           <Activity className="w-3.5 h-3.5" />
@@ -529,7 +529,7 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
             const isSel = selectedEdgeId === edge.id;
             const isErr = errorEdgeIds.has(edge.id);
             const isWarn = warningEdgeIds.has(edge.id);
-            const strokeColor = isErr ? '#cf222e' : isSel ? '#0969da' : isWarn ? '#9a6700' : color;
+            const strokeColor = isErr ? '#cf222e' : isSel ? '#CC0000' : isWarn ? '#9a6700' : color;
             return (
               <g
                 key={edge.id}
@@ -649,7 +649,7 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
             type="button"
             onClick={() => setZoom(viewport.zoom + 0.1)}
             aria-label="Zoom in"
-            className="h-7 w-11 flex items-center justify-center border-b border-[#d0d7de] hover:bg-[#f3f5f7] text-[#1f2328] cursor-pointer"
+            className="h-7 w-11 flex items-center justify-center border-b border-[#d0d7de] hover:bg-[#f3f5f7] text-[#000000] cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
           </button>
@@ -657,7 +657,7 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
             type="button"
             onClick={() => setZoom(1)}
             title="Reset zoom to 100%"
-            className="h-7 w-11 flex items-center justify-center border-b border-[#d0d7de] hover:bg-[#f3f5f7] text-[11px] font-medium tabular-nums text-[#1f2328] cursor-pointer"
+            className="h-7 w-11 flex items-center justify-center border-b border-[#d0d7de] hover:bg-[#f3f5f7] text-[11px] font-medium tabular-nums text-[#000000] cursor-pointer"
           >
             {Math.round(viewport.zoom * 100)}%
           </button>
@@ -665,7 +665,7 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
             type="button"
             onClick={() => setZoom(viewport.zoom - 0.1)}
             aria-label="Zoom out"
-            className="h-7 w-11 flex items-center justify-center hover:bg-[#f3f5f7] text-[#1f2328] cursor-pointer"
+            className="h-7 w-11 flex items-center justify-center hover:bg-[#f3f5f7] text-[#000000] cursor-pointer"
           >
             <Minus className="w-3.5 h-3.5" />
           </button>
@@ -709,7 +709,7 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
       {graph.nodes.length === 0 && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
           <div className="border border-[#d0d7de] bg-white/95 px-5 py-4 text-center">
-            <p className="text-[13px] font-semibold text-[#1f2328]">Empty Schematic Canvas</p>
+            <p className="text-[13px] font-semibold text-[#000000]">Empty Schematic Canvas</p>
             <p className="mt-1 text-[12px] text-[#57606a]">
               Click or drag components from the left catalog onto the dot grid to generate MSPM0 DriverLib C code.
             </p>

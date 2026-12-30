@@ -18,6 +18,7 @@ import {
   runSysConfigValidation,
 } from './server/toolchain.ts';
 import {
+  assertWorkspaceOutsideApp,
   ensureDir,
   removeProjectFolderSafe,
   resolveSafeSubpath,
@@ -139,9 +140,17 @@ app.put('/api/settings', (req, res) => {
   }
   try {
     const current = getSettingsRow();
-    const nextWorkspace = parsed.data.workspaceDir
-      ? path.resolve(parsed.data.workspaceDir)
-      : current.workspaceDir;
+    let nextWorkspace = current.workspaceDir;
+    if (parsed.data.workspaceDir) {
+      try {
+        nextWorkspace = assertWorkspaceOutsideApp(parsed.data.workspaceDir);
+      } catch (validationErr) {
+        res.status(400).json({
+          error: validationErr instanceof Error ? validationErr.message : 'Workspace directory must be outside the app folder.',
+        });
+        return;
+      }
+    }
     ensureDir(nextWorkspace);
 
     const now = new Date().toISOString();

@@ -77,12 +77,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, settings, on
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4">
       <div className="w-full max-w-[660px] border border-[#d0d7de] bg-white shadow-[0_8px_24px_rgba(31,35,40,0.18)] flex flex-col max-h-[90vh]">
         <div className="flex items-center justify-between border-b border-[#d0d7de] bg-[#f6f8fa] px-4 py-2.5">
-          <h2 className="text-[13px] font-semibold text-[#1f2328]">Toolchain &amp; Hardware Probe Settings</h2>
+          <h2 className="text-[13px] font-semibold text-[#000000]">Toolchain &amp; Hardware Probe Settings</h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close settings"
-            className="p-1 text-[#57606a] hover:text-[#1f2328] hover:bg-[#eaeef2] cursor-pointer"
+            className="p-1 text-[#57606a] hover:text-[#000000] hover:bg-[#eaeef2] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -99,7 +99,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, settings, on
           {/* Auto-detect bar */}
           <div className="flex items-center justify-between border border-[#d0d7de] bg-[#f6f8fa] px-3 py-2">
             <div>
-              <div className="font-medium text-[#1f2328]">Host OS Toolchain Discovery</div>
+              <div className="font-medium text-[#000000]">Host OS Toolchain Discovery</div>
               <div className="text-[11px] text-[#57606a]">
                 Scans standard directories and PATH for CCS 21.0.0, tiarmclang, SysConfig, SDK, and flash probes.
               </div>
@@ -108,7 +108,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, settings, on
               type="button"
               onClick={handleDetect}
               disabled={detecting}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-medium border border-[#d0d7de] bg-white hover:bg-[#eaeef2] text-[#1f2328] disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-medium border border-[#d0d7de] bg-white hover:bg-[#eaeef2] text-[#000000] disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Search className="w-3.5 h-3.5" />
               {detecting ? 'Scanning...' : 'Auto-Detect'}
@@ -140,7 +140,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, settings, on
                 placeholder="e.g. C:\ti\ccs2100 or /opt/ti/ccs2100"
                 value={form.ccsPath}
                 onChange={(e) => setForm({ ...form, ccsPath: e.target.value })}
-                className="w-full px-2.5 py-1.5 font-mono text-[11px] border border-[#d0d7de] bg-white focus:outline-none focus:border-[#0969da]"
+                className="w-full px-2.5 py-1.5 font-mono text-[11px] border border-[#d0d7de] bg-white focus:outline-none focus:border-[#CC0000]"
               />
             </label>
 
@@ -151,7 +151,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, settings, on
                 placeholder="e.g. C:\ti\mspm0_sdk_2_03_00_07"
                 value={form.sdkPath}
                 onChange={(e) => setForm({ ...form, sdkPath: e.target.value })}
-                className="w-full px-2.5 py-1.5 font-mono text-[11px] border border-[#d0d7de] bg-white focus:outline-none focus:border-[#0969da]"
+                className="w-full px-2.5 py-1.5 font-mono text-[11px] border border-[#d0d7de] bg-white focus:outline-none focus:border-[#CC0000]"
               />
             </label>
 
@@ -162,18 +162,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, settings, on
                 placeholder="e.g. C:\ti\sysconfig_1.22.0\sysconfig_cli.bat"
                 value={form.sysconfigPath}
                 onChange={(e) => setForm({ ...form, sysconfigPath: e.target.value })}
-                className="w-full px-2.5 py-1.5 font-mono text-[11px] border border-[#d0d7de] bg-white focus:outline-none focus:border-[#0969da]"
+                className="w-full px-2.5 py-1.5 font-mono text-[11px] border border-[#d0d7de] bg-white focus:outline-none focus:border-[#CC0000]"
               />
             </label>
 
             <label className="block space-y-1">
-              <span className="text-[11px] font-medium text-[#57606a]">Project Workspace Directory</span>
+              <span className="text-[11px] font-medium text-[#57606a]">
+                Project Workspace Directory (Outside App Folder)
+              </span>
               <input
                 type="text"
+                placeholder="e.g. C:\Users\YourName\MSP Low-Code Studio Workspace or ~/MSP Low-Code Studio Workspace"
                 value={form.workspaceDir}
                 onChange={(e) => setForm({ ...form, workspaceDir: e.target.value })}
-                className="w-full px-2.5 py-1.5 font-mono text-[11px] border border-[#d0d7de] bg-white focus:outline-none focus:border-[#0969da]"
+                className="w-full px-2.5 py-1.5 font-mono text-[11px] border border-[#d0d7de] bg-white focus:outline-none focus:border-[#CC0000]"
               />
+              <span className="block text-[10.5px] text-[#57606a]">
+                All project folders, generated DriverLib C files, SysConfig files, and build outputs are stored here — never inside the application directory.
+              </span>
             </label>
           </div>
 
@@ -183,7 +189,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, settings, on
               <select
                 value={form.defaultProbe}
                 onChange={(e) => setForm({ ...form, defaultProbe: e.target.value as ProbeType })}
-                className="w-full px-2.5 py-1.5 text-[12px] border border-[#d0d7de] bg-white focus:outline-none focus:border-[#0969da]"
+                className="w-full px-2.5 py-1.5 text-[12px] border border-[#d0d7de] bg-white focus:outline-none focus:border-[#CC0000]"
               >
                 {PROBE_OPTIONS.map((p) => (
                   <option key={p.value} value={p.value}>
@@ -198,7 +204,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, settings, on
               <select
                 value={form.swdClockKhz}
                 onChange={(e) => setForm({ ...form, swdClockKhz: Number(e.target.value) })}
-                className="w-full px-2.5 py-1.5 text-[12px] font-mono border border-[#d0d7de] bg-white focus:outline-none focus:border-[#0969da]"
+                className="w-full px-2.5 py-1.5 text-[12px] font-mono border border-[#d0d7de] bg-white focus:outline-none focus:border-[#CC0000]"
               >
                 <option value={500}>500 kHz</option>
                 <option value={1000}>1000 kHz (1 MHz)</option>
@@ -216,7 +222,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, settings, on
                 type="text"
                 value={form.jlinkPath}
                 onChange={(e) => setForm({ ...form, jlinkPath: e.target.value })}
-                className="w-full px-2.5 py-1 font-mono text-[11px] border border-[#d0d7de] bg-white focus:outline-none focus:border-[#0969da]"
+                className="w-full px-2.5 py-1 font-mono text-[11px] border border-[#d0d7de] bg-white focus:outline-none focus:border-[#CC0000]"
               />
             </label>
             <label className="block space-y-1">
@@ -225,7 +231,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, settings, on
                 type="text"
                 value={form.openocdPath}
                 onChange={(e) => setForm({ ...form, openocdPath: e.target.value })}
-                className="w-full px-2.5 py-1 font-mono text-[11px] border border-[#d0d7de] bg-white focus:outline-none focus:border-[#0969da]"
+                className="w-full px-2.5 py-1 font-mono text-[11px] border border-[#d0d7de] bg-white focus:outline-none focus:border-[#CC0000]"
               />
             </label>
             <label className="block space-y-1">
@@ -234,7 +240,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, settings, on
                 type="text"
                 value={form.dslitePath}
                 onChange={(e) => setForm({ ...form, dslitePath: e.target.value })}
-                className="w-full px-2.5 py-1 font-mono text-[11px] border border-[#d0d7de] bg-white focus:outline-none focus:border-[#0969da]"
+                className="w-full px-2.5 py-1 font-mono text-[11px] border border-[#d0d7de] bg-white focus:outline-none focus:border-[#CC0000]"
               />
             </label>
             <label className="block space-y-1">
@@ -244,7 +250,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, settings, on
                 placeholder="COM3 or /dev/ttyACM0"
                 value={form.uartPort}
                 onChange={(e) => setForm({ ...form, uartPort: e.target.value })}
-                className="w-full px-2.5 py-1 font-mono text-[11px] border border-[#d0d7de] bg-white focus:outline-none focus:border-[#0969da]"
+                className="w-full px-2.5 py-1 font-mono text-[11px] border border-[#d0d7de] bg-white focus:outline-none focus:border-[#CC0000]"
               />
             </label>
           </div>
@@ -253,14 +259,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, settings, on
             <button
               type="button"
               onClick={onClose}
-              className="px-3 py-1.5 text-[12px] border border-[#d0d7de] bg-white text-[#1f2328] hover:bg-[#f3f5f7] cursor-pointer"
+              className="px-3 py-1.5 text-[12px] border border-[#d0d7de] bg-white text-[#000000] hover:bg-[#f3f5f7] cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="px-4 py-1.5 text-[12px] font-medium border border-[#0969da] bg-[#0969da] text-white hover:bg-[#0860ca] disabled:opacity-60 cursor-pointer"
+              className="px-4 py-1.5 text-[12px] font-medium border border-[#CC0000] bg-[#CC0000] text-white hover:bg-[#990000] disabled:opacity-60 cursor-pointer"
             >
               {saving ? 'Saving...' : 'Save Settings'}
             </button>

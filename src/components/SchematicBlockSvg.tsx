@@ -16,42 +16,42 @@ const THEME_MAP: Record<BlockTheme, ThemePalette> = {
     bodyBg: '#f4f8fc',
     border: '#5a7ea4',
     headerBorder: '#c9a63c',
-    text: '#1f2328',
+    text: '#000000',
   },
   blue: {
     headerBg: '#b8d7f5',
     bodyBg: '#f2f7fd',
     border: '#4f7ea8',
     headerBorder: '#7ca7cf',
-    text: '#1f2328',
+    text: '#000000',
   },
   green: {
     headerBg: '#b9e4c9',
     bodyBg: '#f3f9f5',
     border: '#43895f',
     headerBorder: '#74b88e',
-    text: '#1f2328',
+    text: '#000000',
   },
   purple: {
     headerBg: '#ded7f5',
     bodyBg: '#f7f5fc',
     border: '#6d5ca6',
     headerBorder: '#a99ad8',
-    text: '#1f2328',
+    text: '#000000',
   },
   minimal_pin: {
     headerBg: 'transparent',
     bodyBg: 'transparent',
-    border: '#1f2328',
+    border: '#000000',
     headerBorder: 'transparent',
-    text: '#1f2328',
+    text: '#000000',
   },
   minimal_vref: {
     headerBg: '#f4d97d',
     bodyBg: '#fdf6dc',
     border: '#8c6b17',
     headerBorder: '#8c6b17',
-    text: '#1f2328',
+    text: '#000000',
   },
   minimal_gnd: {
     headerBg: 'transparent',
@@ -65,7 +65,7 @@ const THEME_MAP: Record<BlockTheme, ThemePalette> = {
     bodyBg: 'transparent',
     border: '#cf222e',
     headerBorder: '#cf222e',
-    text: '#1f2328',
+    text: '#000000',
   },
 };
 
@@ -314,7 +314,7 @@ export const SchematicBlockSvg: React.FC<SchematicBlockProps> = ({
           width={w + 8}
           height={h + 8}
           fill="none"
-          stroke={hasConflict ? '#cf222e' : '#0969da'}
+          stroke={hasConflict ? '#CC0000' : '#000000'}
           strokeWidth={1.5}
           strokeDasharray="4 2"
         />
@@ -325,7 +325,7 @@ export const SchematicBlockSvg: React.FC<SchematicBlockProps> = ({
         <g>
           {node.type === 'pin_analog_in' || node.type === 'pin_digital_in' || node.type === 'pin_uart_rx' || node.type === 'pin_mcan_rx' ? (
             <>
-              <text x={w - 16} y={13} textAnchor="end" fontSize={11} fontWeight={600} fill="#1f2328">
+              <text x={w - 16} y={13} textAnchor="end" fontSize={11} fontWeight={600} fill="#000000">
                 {node.label}
               </text>
               <text x={w - 16} y={26} textAnchor="end" fontSize={9.5} fill="#57606a" fontFamily="var(--font-mono)">
@@ -356,7 +356,7 @@ export const SchematicBlockSvg: React.FC<SchematicBlockProps> = ({
               />
               <line x1={0} y1={10} x2={12} y2={22} stroke="#1a7f37" strokeWidth={1} />
               <line x1={12} y1={10} x2={0} y2={22} stroke="#1a7f37" strokeWidth={1} />
-              <text x={18} y={13} fontSize={11} fontWeight={600} fill="#1f2328">
+              <text x={18} y={13} fontSize={11} fontWeight={600} fill="#000000">
                 {node.label}
               </text>
               <text x={18} y={26} fontSize={9.5} fill="#57606a" fontFamily="var(--font-mono)">
@@ -371,7 +371,7 @@ export const SchematicBlockSvg: React.FC<SchematicBlockProps> = ({
       {isVref && (
         <g>
           <rect x={0} y={2} width={w} height={h - 4} fill={palette.headerBg} stroke={palette.border} strokeWidth={1.3} />
-          <text x={w / 2} y={20} textAnchor="middle" fontSize={11} fontWeight={600} fill="#1f2328">
+          <text x={w / 2} y={20} textAnchor="middle" fontSize={11} fontWeight={600} fill="#000000">
             Vref {String(node.params.voltage || '1.4V')}
           </text>
         </g>
@@ -394,7 +394,7 @@ export const SchematicBlockSvg: React.FC<SchematicBlockProps> = ({
       {isIsr && (
         <g>
           <rect x={0} y={8} width={16} height={16} fill="#cf222e" stroke="#82071e" strokeWidth={1.1} />
-          <text x={22} y={20} fontSize={11} fontWeight={700} fill="#1f2328">
+          <text x={22} y={20} fontSize={11} fontWeight={700} fill="#000000">
             {node.label}
           </text>
         </g>
@@ -439,7 +439,7 @@ export const SchematicBlockSvg: React.FC<SchematicBlockProps> = ({
             textAnchor="middle"
             fontSize={10}
             fontWeight={500}
-            fill="#1f2328"
+            fill="#000000"
             fontFamily="var(--font-mono)"
           >
             {getSubLine1()}
@@ -521,7 +521,7 @@ export const SchematicBlockSvg: React.FC<SchematicBlockProps> = ({
                 y={py + 3.5}
                 textAnchor={port.side === 'left' ? 'start' : 'end'}
                 fontSize={9.5}
-                fill="#1f2328"
+                fill="#000000"
                 fontFamily="var(--font-mono)"
               >
                 {port.label}

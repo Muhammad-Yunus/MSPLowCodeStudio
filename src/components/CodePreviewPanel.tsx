@@ -31,7 +31,7 @@ function highlightLine(line: string, fileName: string): React.ReactNode[] {
         const isKey = line.slice(line.indexOf(p) + p.length).trimStart().startsWith(':');
         return <span key={i} className={isKey ? 'text-[#0550ae]' : 'text-[#0a3069]'}>{p}</span>;
       }
-      return <span key={i} className="text-[#1f2328]">{p}</span>;
+      return <span key={i} className="text-[#000000]">{p}</span>;
     });
   }
 
@@ -65,12 +65,12 @@ function highlightLine(line: string, fileName: string): React.ReactNode[] {
     if (/^[A-Z][A-Z0-9_]{2,}$/.test(part)) {
       return <span key={i} className="text-[#953800]">{part}</span>;
     }
-    return <span key={i} className="text-[#1f2328]">{part}</span>;
+    return <span key={i} className="text-[#000000]">{part}</span>;
   });
 }
 
 function getFileIcon(name: string, kind: DiskFileEntry['kind']) {
-  if (kind === 'source' || name.endsWith('.c')) return <FileCode2 className="w-3.5 h-3.5 text-[#0969da] shrink-0" />;
+  if (kind === 'source' || name.endsWith('.c')) return <FileCode2 className="w-3.5 h-3.5 text-[#CC0000] shrink-0" />;
   if (kind === 'header' || name.endsWith('.h')) return <FileCode2 className="w-3.5 h-3.5 text-[#8250df] shrink-0" />;
   if (kind === 'syscfg' || name.endsWith('.syscfg')) return <Sliders className="w-3.5 h-3.5 text-[#1a7f37] shrink-0" />;
   if (kind === 'schematic' || name.endsWith('.json')) return <FileJson className="w-3.5 h-3.5 text-[#9a6700] shrink-0" />;
@@ -196,7 +196,7 @@ export const CodePreviewPanel: React.FC<CodePreviewPanelProps> = ({
             onClick={loadFiles}
             title="Refresh files from disk"
             aria-label="Refresh files"
-            className="p-1 text-[#57606a] hover:text-[#1f2328] hover:bg-[#eaeef2] cursor-pointer"
+            className="p-1 text-[#57606a] hover:text-[#000000] hover:bg-[#eaeef2] cursor-pointer"
           >
             <RefreshCw className={`w-3 h-3 ${loadingFiles ? 'animate-spin' : ''}`} />
           </button>
@@ -206,7 +206,7 @@ export const CodePreviewPanel: React.FC<CodePreviewPanelProps> = ({
           <button
             type="button"
             onClick={() => setRootExpanded((e) => !e)}
-            className="w-full flex items-center gap-1 px-1.5 py-1 text-left font-medium text-[#1f2328] hover:bg-[#eaeef2] cursor-pointer"
+            className="w-full flex items-center gap-1 px-1.5 py-1 text-left font-medium text-[#000000] hover:bg-[#eaeef2] cursor-pointer"
           >
             {rootExpanded ? (
               <ChevronDown className="w-3 h-3 text-[#57606a] shrink-0" />
@@ -232,7 +232,7 @@ export const CodePreviewPanel: React.FC<CodePreviewPanelProps> = ({
                     onClick={() => handleSelectFile(f.relativePath)}
                     className={`w-full flex items-center justify-between gap-1.5 pl-6 pr-2 py-1 text-left cursor-pointer ${
                       isActive
-                        ? 'bg-[#e8f1fb] text-[#0969da] font-medium'
+                        ? 'bg-[#fdecec] text-[#CC0000] font-medium'
                         : 'text-[#24292f] hover:bg-[#eaeef2]'
                     }`}
                   >
@@ -277,7 +277,7 @@ export const CodePreviewPanel: React.FC<CodePreviewPanelProps> = ({
                         onClick={() => handleSelectFile(f.relativePath)}
                         className={`w-full flex items-center gap-1.5 pl-10 pr-2 py-1 text-left cursor-pointer ${
                           activePath === f.relativePath
-                            ? 'bg-[#e8f1fb] text-[#0969da] font-medium'
+                            ? 'bg-[#fdecec] text-[#CC0000] font-medium'
                             : 'text-[#57606a] hover:bg-[#eaeef2]'
                         }`}
                       >
@@ -298,7 +298,7 @@ export const CodePreviewPanel: React.FC<CodePreviewPanelProps> = ({
         <div className="h-9 border-b border-[#d0d7de] bg-[#f6f8fa] px-3 flex items-center justify-between shrink-0 gap-2">
           <div className="flex items-center gap-2 min-w-0">
             {getFileIcon(activePath, activePath.startsWith('build/') ? 'build' : 'source')}
-            <span className="text-[12px] font-medium text-[#1f2328] truncate font-mono">
+            <span className="text-[12px] font-medium text-[#000000] truncate font-mono">
               {activePath}
             </span>
             <span className="text-[11px] text-[#57606a] whitespace-nowrap hidden sm:inline">
@@ -308,7 +308,7 @@ export const CodePreviewPanel: React.FC<CodePreviewPanelProps> = ({
           <button
             type="button"
             onClick={handleCopy}
-            className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] border border-[#d0d7de] bg-white text-[#1f2328] hover:bg-[#eaeef2] shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] border border-[#d0d7de] bg-white text-[#000000] hover:bg-[#eaeef2] shrink-0 cursor-pointer"
           >
             {copied ? <Check className="w-3 h-3 text-[#1a7f37]" /> : <Copy className="w-3 h-3" />}
             {copied ? 'Copied' : 'Copy'}

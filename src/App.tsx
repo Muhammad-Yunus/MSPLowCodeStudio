@@ -825,7 +825,7 @@ export default function App() {
 
   if (loading) {
     return (
-      <div className="h-screen w-screen flex items-center justify-center bg-[#f6f8fa] text-[#1f2328] text-[13px]">
+      <div className="h-screen w-screen flex items-center justify-center bg-[#f6f8fa] text-[#000000] text-[13px]">
         Initializing MSP Low Code Studio workspace...
       </div>
     );
@@ -834,8 +834,8 @@ export default function App() {
   if (loadError) {
     return (
       <div className="h-screen w-screen flex items-center justify-center bg-[#f6f8fa] p-6">
-        <div className="max-w-md border border-[#cf222e] bg-white p-5 space-y-2 text-[13px]">
-          <div className="font-semibold text-[#cf222e]">Backend Connection Error</div>
+        <div className="max-w-md border border-[#CC0000] bg-white p-5 space-y-2 text-[13px]">
+          <div className="font-semibold text-[#CC0000]">Backend Connection Error</div>
           <p className="text-[#57606a]">{loadError}</p>
         </div>
       </div>
@@ -881,137 +881,142 @@ export default function App() {
     if (id.includes('i2c') || id.includes('spi') || id.includes('canfd')) return <Radio className={`${cls} text-[#0b7285]`} />;
     if (id.includes('dma')) return <ArrowLeftRight className={`${cls} text-[#1f6feb]`} />;
     if (id.includes('motor') || id.includes('foc')) return <Calculator className={`${cls} text-[#8250df]`} />;
-    return <Cpu className={`${cls} text-[#0969da]`} />;
+    return <Cpu className={`${cls} text-[#CC0000]`} />;
   };
 
   return (
     <div
-      className="h-screen w-screen flex flex-col bg-[#f6f8fa] text-[#1f2328] overflow-hidden"
+      className="h-screen w-screen flex flex-col bg-[#f6f8fa] text-[#000000] overflow-hidden"
       onClick={() => {
         if (openMenu) setOpenMenu(null);
         if (examplesSubmenuOpen) setExamplesSubmenuOpen(false);
       }}
     >
-      {/* 1. Top Title & Standard Menu Bar */}
-      <div className="h-7 bg-[#ffffff] border-b border-[#e8ecf0] px-3 flex items-center justify-between shrink-0 select-none">
-        <div className="flex items-center gap-2 text-[12px] font-medium text-[#1f2328] truncate">
-          <Cpu className="w-3.5 h-3.5 text-[#0969da] shrink-0" />
-          <span className="truncate">
-            MSP Low Code Studio - {activeProject?.name || 'Untitled.mlc'}
-          </span>
+      {/* 1. Unified Single-Row Header — Solid Brand Red (#CC0000) */}
+      <header className="h-9 bg-[#CC0000] border-b border-[#990000] px-3 flex items-center justify-between gap-3 shrink-0 select-none relative z-30">
+        {/* Left: Brand Identity + Menu Items in one single row */}
+        <div className="flex items-center min-w-0">
+          <div className="flex items-center gap-2 pr-3 mr-2 border-r border-white/25 text-[12.5px] font-semibold text-white whitespace-nowrap shrink-0">
+            <Cpu className="w-4 h-4 text-white shrink-0" />
+            <span>MSP Low Code Studio</span>
+          </div>
+
+          <nav className="flex items-center gap-0.5">
+            {MENU_ITEMS.map((item) => (
+              <div key={item} className="relative" onClick={(e) => e.stopPropagation()}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenu(openMenu === item ? null : item);
+                    setExamplesSubmenuOpen(false);
+                  }}
+                  className={`px-2 py-1 text-[12px] text-white hover:bg-[#990000] whitespace-nowrap cursor-pointer ${
+                    openMenu === item ? 'bg-[#990000] font-medium' : ''
+                  }`}
+                >
+                  {item}
+                </button>
+                {openMenu === item && (
+                  <div className="absolute left-0 top-full mt-px min-w-[230px] border border-[#d0d7de] bg-white shadow-[0_4px_12px_rgba(0,0,0,0.16)] py-1 z-40">
+                    {menuActions[item].map((act, idx) => (
+                      <React.Fragment key={act.label}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenMenu(null);
+                            setExamplesSubmenuOpen(false);
+                            act.action();
+                          }}
+                          className="w-full flex items-center gap-2.5 text-left px-3 py-1.5 text-[12px] text-[#000000] hover:bg-[#fdecec] hover:text-[#CC0000] cursor-pointer whitespace-nowrap"
+                        >
+                          {act.icon}
+                          <span>{act.label}</span>
+                        </button>
+                        {/* File > Examples cascading submenu */}
+                        {item === 'File' && idx === 1 && (
+                          <div
+                            className="relative"
+                            onMouseEnter={() => setExamplesSubmenuOpen(true)}
+                          >
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setExamplesSubmenuOpen((v) => !v);
+                              }}
+                              className={`w-full flex items-center justify-between gap-2.5 text-left px-3 py-1.5 text-[12px] cursor-pointer whitespace-nowrap ${
+                                examplesSubmenuOpen
+                                  ? 'bg-[#fdecec] text-[#CC0000]'
+                                  : 'text-[#000000] hover:bg-[#fdecec] hover:text-[#CC0000]'
+                              }`}
+                            >
+                              <span className="flex items-center gap-2.5">
+                                <Layers className="w-3.5 h-3.5 text-[#57606a]" />
+                                <span>Examples</span>
+                              </span>
+                              <ChevronRight className="w-3.5 h-3.5 text-[#57606a]" />
+                            </button>
+                            {examplesSubmenuOpen && (
+                              <div className="absolute left-full top-[-4px] ml-px w-[320px] max-h-[75vh] overflow-y-auto border border-[#d0d7de] bg-white shadow-[0_6px_18px_rgba(0,0,0,0.18)] py-1 z-50">
+                                {EXAMPLE_CATEGORIES.map((cat, catIdx) => {
+                                  const items = EXAMPLE_PRESETS.filter((p) => p.category === cat.id);
+                                  return (
+                                    <div key={cat.id} className={catIdx > 0 ? 'border-t border-[#eaeef2] mt-1 pt-1' : ''}>
+                                      <div className="px-3 py-1 flex items-center gap-2 text-[10.5px] font-semibold uppercase tracking-wide text-[#57606a] bg-[#f6f8fa]">
+                                        {getExampleCategoryIcon(cat.id)}
+                                        <span className="truncate">{cat.label}</span>
+                                      </div>
+                                      {items.map((preset) => (
+                                        <button
+                                          key={preset.id}
+                                          type="button"
+                                          onClick={() => handleLoadExample(preset)}
+                                          title={`${preset.summary}\nPeripherals: ${preset.peripherals.join(', ')}`}
+                                          className="w-full flex items-start gap-2.5 text-left px-3 py-1.5 hover:bg-[#fdecec] group cursor-pointer"
+                                        >
+                                          <span className="mt-0.5">{getExampleItemIcon(preset.id)}</span>
+                                          <span className="min-w-0 flex-1">
+                                            <span className="block text-[12px] text-[#000000] group-hover:text-[#CC0000] font-medium truncate">
+                                              {preset.title}
+                                            </span>
+                                            <span className="block text-[10.5px] text-[#57606a] font-mono truncate">
+                                              {preset.peripherals.join(' · ')}
+                                            </span>
+                                          </span>
+                                        </button>
+                                      ))}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </React.Fragment>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+          </nav>
         </div>
+
+        {/* Right: Active Project Selector with Folder Icon */}
         <button
           type="button"
           onClick={() => setProjectsOpen(true)}
-          className="text-[11px] text-[#57606a] hover:text-[#0969da] whitespace-nowrap cursor-pointer"
+          title="Switch or manage project"
+          className="inline-flex items-center gap-1.5 px-2 py-1 text-[11.5px] font-mono text-white/95 hover:text-white hover:bg-[#990000] border border-white/25 whitespace-nowrap shrink-0 max-w-[260px] cursor-pointer"
         >
-          Switch Project
+          <FolderOpen className="w-3.5 h-3.5 text-white shrink-0" />
+          <span className="truncate">{activeProject?.name || 'Untitled.mlc'}</span>
         </button>
-      </div>
-
-      <div className="h-7 bg-white border-b border-[#d0d7de] px-2 flex items-center gap-0.5 shrink-0 select-none relative z-30">
-        {MENU_ITEMS.map((item) => (
-          <div key={item} className="relative" onClick={(e) => e.stopPropagation()}>
-            <button
-              type="button"
-              onClick={() => {
-                setOpenMenu(openMenu === item ? null : item);
-                setExamplesSubmenuOpen(false);
-              }}
-              className={`px-2 py-0.5 text-[12px] text-[#1f2328] hover:bg-[#eaeef2] whitespace-nowrap cursor-pointer ${
-                openMenu === item ? 'bg-[#eaeef2]' : ''
-              }`}
-            >
-              {item}
-            </button>
-            {openMenu === item && (
-              <div className="absolute left-0 top-full mt-px min-w-[230px] border border-[#d0d7de] bg-white shadow-[0_4px_12px_rgba(31,35,40,0.12)] py-1 z-40">
-                {menuActions[item].map((act, idx) => (
-                  <React.Fragment key={act.label}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOpenMenu(null);
-                        setExamplesSubmenuOpen(false);
-                        act.action();
-                      }}
-                      className="w-full flex items-center gap-2.5 text-left px-3 py-1.5 text-[12px] text-[#1f2328] hover:bg-[#e8f1fb] hover:text-[#0969da] cursor-pointer whitespace-nowrap"
-                    >
-                      {act.icon}
-                      <span>{act.label}</span>
-                    </button>
-                    {/* File > Examples cascading submenu */}
-                    {item === 'File' && idx === 1 && (
-                      <div
-                        className="relative"
-                        onMouseEnter={() => setExamplesSubmenuOpen(true)}
-                      >
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setExamplesSubmenuOpen((v) => !v);
-                          }}
-                          className={`w-full flex items-center justify-between gap-2.5 text-left px-3 py-1.5 text-[12px] cursor-pointer whitespace-nowrap ${
-                            examplesSubmenuOpen
-                              ? 'bg-[#e8f1fb] text-[#0969da]'
-                              : 'text-[#1f2328] hover:bg-[#e8f1fb] hover:text-[#0969da]'
-                          }`}
-                        >
-                          <span className="flex items-center gap-2.5">
-                            <Layers className="w-3.5 h-3.5 text-[#57606a]" />
-                            <span>Examples</span>
-                          </span>
-                          <ChevronRight className="w-3.5 h-3.5 text-[#57606a]" />
-                        </button>
-                        {examplesSubmenuOpen && (
-                          <div className="absolute left-full top-[-4px] ml-px w-[320px] max-h-[75vh] overflow-y-auto border border-[#d0d7de] bg-white shadow-[0_6px_18px_rgba(31,35,40,0.16)] py-1 z-50">
-                            {EXAMPLE_CATEGORIES.map((cat, catIdx) => {
-                              const items = EXAMPLE_PRESETS.filter((p) => p.category === cat.id);
-                              return (
-                                <div key={cat.id} className={catIdx > 0 ? 'border-t border-[#eaeef2] mt-1 pt-1' : ''}>
-                                  <div className="px-3 py-1 flex items-center gap-2 text-[10.5px] font-semibold uppercase tracking-wide text-[#57606a] bg-[#f6f8fa]">
-                                    {getExampleCategoryIcon(cat.id)}
-                                    <span className="truncate">{cat.label}</span>
-                                  </div>
-                                  {items.map((preset) => (
-                                    <button
-                                      key={preset.id}
-                                      type="button"
-                                      onClick={() => handleLoadExample(preset)}
-                                      title={`${preset.summary}\nPeripherals: ${preset.peripherals.join(', ')}`}
-                                      className="w-full flex items-start gap-2.5 text-left px-3 py-1.5 hover:bg-[#e8f1fb] group cursor-pointer"
-                                    >
-                                      <span className="mt-0.5">{getExampleItemIcon(preset.id)}</span>
-                                      <span className="min-w-0 flex-1">
-                                        <span className="block text-[12px] text-[#1f2328] group-hover:text-[#0969da] font-medium truncate">
-                                          {preset.title}
-                                        </span>
-                                        <span className="block text-[10.5px] text-[#57606a] font-mono truncate">
-                                          {preset.peripherals.join(' · ')}
-                                        </span>
-                                      </span>
-                                    </button>
-                                  ))}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </React.Fragment>
-                ))}
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
+      </header>
 
       {/* 2. Primary Toolbar (Target left | EXACTLY 3 segmented center | EXACTLY 3 controls right) */}
       <div className="h-11 bg-[#f6f8fa] border-b border-[#d0d7de] px-3 flex items-center justify-between gap-4 shrink-0">
         {/* Left: Target label */}
-        <div className="text-[12px] font-medium text-[#1f2328] whitespace-nowrap truncate">
+        <div className="text-[12px] font-medium text-[#000000] whitespace-nowrap truncate">
           Target: {MCU_INFO.boardName} ({MCU_INFO.maxFreqMhz} MHz)
         </div>
 
@@ -1021,7 +1026,7 @@ export default function App() {
             type="button"
             onClick={() => setViewMode('node')}
             className={`inline-flex items-center gap-1.5 px-3 py-1 text-[12px] font-medium border-r border-[#d0d7de] whitespace-nowrap cursor-pointer ${
-              viewMode === 'node' ? 'bg-white text-[#1f2328]' : 'text-[#57606a] hover:text-[#1f2328]'
+              viewMode === 'node' ? 'bg-[#000000] text-white' : 'text-[#57606a] hover:text-[#000000]'
             }`}
           >
             <Network className="w-3.5 h-3.5" />
@@ -1031,7 +1036,7 @@ export default function App() {
             type="button"
             onClick={() => setViewMode('split')}
             className={`inline-flex items-center gap-1.5 px-3 py-1 text-[12px] font-medium border-r border-[#d0d7de] whitespace-nowrap cursor-pointer ${
-              viewMode === 'split' ? 'bg-white text-[#1f2328]' : 'text-[#57606a] hover:text-[#1f2328]'
+              viewMode === 'split' ? 'bg-[#000000] text-white' : 'text-[#57606a] hover:text-[#000000]'
             }`}
           >
             <Columns2 className="w-3.5 h-3.5" />
@@ -1041,7 +1046,7 @@ export default function App() {
             type="button"
             onClick={() => setViewMode('code')}
             className={`inline-flex items-center gap-1.5 px-3 py-1 text-[12px] font-medium whitespace-nowrap cursor-pointer ${
-              viewMode === 'code' ? 'bg-white text-[#1f2328]' : 'text-[#57606a] hover:text-[#1f2328]'
+              viewMode === 'code' ? 'bg-[#000000] text-white' : 'text-[#57606a] hover:text-[#000000]'
             }`}
           >
             <Code2 className="w-3.5 h-3.5" />
@@ -1055,7 +1060,7 @@ export default function App() {
             type="button"
             onClick={handleBuild}
             disabled={building}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[12px] font-medium border border-transparent hover:border-[#d0d7de] hover:bg-white text-[#1f2328] disabled:opacity-50 whitespace-nowrap cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[12px] font-medium border border-transparent hover:border-[#d0d7de] hover:bg-white hover:text-[#CC0000] text-[#000000] disabled:opacity-50 whitespace-nowrap cursor-pointer"
           >
             <Hammer className="w-3.5 h-3.5" />
             {building ? 'Building...' : 'Build'}
@@ -1064,7 +1069,7 @@ export default function App() {
             type="button"
             onClick={handleFlash}
             disabled={flashing}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[12px] font-medium border border-transparent hover:border-[#d0d7de] hover:bg-white text-[#1f2328] disabled:opacity-50 whitespace-nowrap cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[12px] font-medium border border-transparent hover:border-[#CC0000] hover:bg-[#fdecec] hover:text-[#CC0000] text-[#000000] disabled:opacity-50 whitespace-nowrap cursor-pointer"
           >
             <ArrowDownCircle className="w-3.5 h-3.5" />
             {flashing ? 'Flashing...' : 'Load & Flash'}
@@ -1074,7 +1079,7 @@ export default function App() {
             onClick={() => setSettingsOpen(true)}
             title="Toolchain & Probe Settings"
             aria-label="Settings"
-            className="inline-flex items-center justify-center p-1.5 border border-transparent hover:border-[#d0d7de] hover:bg-white text-[#1f2328] cursor-pointer"
+            className="inline-flex items-center justify-center p-1.5 border border-transparent hover:border-[#d0d7de] hover:bg-white text-[#000000] hover:text-[#CC0000] cursor-pointer"
           >
             <Settings className="w-4 h-4" />
           </button>
@@ -1085,7 +1090,7 @@ export default function App() {
       <div className="flex-1 flex min-h-0 overflow-hidden">
         {/* Left Sidebar: Component Catalog */}
         <aside className="w-[218px] shrink-0 bg-[#f6f8fa] border-r border-[#d0d7de] flex flex-col overflow-hidden">
-          <div className="px-3 py-2 border-b border-[#e8ecf0] text-[12px] font-semibold text-[#1f2328]">
+          <div className="px-3 py-2 border-b border-[#e8ecf0] text-[12px] font-semibold text-[#000000]">
             Component Catalog
           </div>
           <div className="p-2 border-b border-[#e8ecf0]">
@@ -1096,7 +1101,7 @@ export default function App() {
                 value={catalogSearch}
                 onChange={(e) => setCatalogSearch(e.target.value)}
                 placeholder="Search components..."
-                className="w-full pl-7 pr-2 py-1 text-[12px] border border-[#d0d7de] bg-white focus:outline-none focus:border-[#0969da]"
+                className="w-full pl-7 pr-2 py-1 text-[12px] border border-[#d0d7de] bg-white focus:outline-none focus:border-[#CC0000]"
               />
             </div>
           </div>
@@ -1111,7 +1116,7 @@ export default function App() {
                     onClick={() =>
                       setExpandedCats((prev) => ({ ...prev, [cat.id]: !prev[cat.id] }))
                     }
-                    className="w-full flex items-center gap-1.5 px-2.5 py-1.5 text-[12px] text-[#1f2328] hover:bg-[#eaeef2] cursor-pointer"
+                    className="w-full flex items-center gap-1.5 px-2.5 py-1.5 text-[12px] text-[#000000] hover:bg-[#eaeef2] cursor-pointer"
                   >
                     {isOpen ? (
                       <ChevronDown className="w-3 h-3 text-[#57606a] shrink-0" />
@@ -1134,7 +1139,7 @@ export default function App() {
                           }}
                           onClick={() => addComponentAt(item.type)}
                           title={`${item.description} (Click or drag onto canvas)`}
-                          className="w-full flex items-center gap-2 text-left px-2 py-1 text-[11.5px] text-[#24292f] hover:bg-[#e8f1fb] hover:text-[#0969da] cursor-pointer"
+                          className="w-full flex items-center gap-2 text-left px-2 py-1 text-[11.5px] text-[#000000] hover:bg-[#fdecec] hover:text-[#CC0000] cursor-pointer"
                         >
                           {renderComponentIcon(item.symbol)}
                           <span className="truncate">{item.name}</span>
@@ -1191,7 +1196,7 @@ export default function App() {
           {viewMode === 'split' && (
             <div
               onMouseDown={startSplitResize}
-              className="w-[4px] bg-[#d0d7de] hover:bg-[#0969da] cursor-col-resize shrink-0 transition-colors"
+              className="w-[4px] bg-[#d0d7de] hover:bg-[#CC0000] cursor-col-resize shrink-0 transition-colors"
               title="Drag to resize split pane"
             />
           )}
@@ -1215,7 +1220,7 @@ export default function App() {
         {/* Draggable splitter for Right Inspector */}
         <div
           onMouseDown={startInspectorResize}
-          className="w-[4px] bg-[#d0d7de] hover:bg-[#0969da] cursor-col-resize shrink-0 transition-colors"
+          className="w-[4px] bg-[#d0d7de] hover:bg-[#CC0000] cursor-col-resize shrink-0 transition-colors"
           title="Drag to resize inspector"
         />
 
@@ -1230,8 +1235,8 @@ export default function App() {
               onClick={() => setInspectorTab('properties')}
               className={`inline-flex items-center gap-1.5 px-3 text-[12px] font-medium border-b-2 whitespace-nowrap cursor-pointer ${
                 inspectorTab === 'properties'
-                  ? 'border-[#0969da] text-[#1f2328] bg-white'
-                  : 'border-transparent text-[#57606a] hover:text-[#1f2328]'
+                  ? 'border-[#CC0000] text-[#000000] bg-white'
+                  : 'border-transparent text-[#57606a] hover:text-[#000000]'
               }`}
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -1242,8 +1247,8 @@ export default function App() {
               onClick={() => setInspectorTab('board')}
               className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3 text-[12px] font-medium border-b-2 whitespace-nowrap cursor-pointer ${
                 inspectorTab === 'board'
-                  ? 'border-[#0969da] text-[#1f2328] bg-white'
-                  : 'border-transparent text-[#57606a] hover:text-[#1f2328]'
+                  ? 'border-[#CC0000] text-[#000000] bg-white'
+                  : 'border-transparent text-[#57606a] hover:text-[#000000]'
               }`}
             >
               <Cpu className="w-3.5 h-3.5" />
@@ -1299,8 +1304,8 @@ export default function App() {
               }}
               className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[12px] border-b-2 cursor-pointer whitespace-nowrap ${
                 bottomTab === 'output' && !bottomCollapsed
-                  ? 'border-[#0969da] text-[#1f2328] font-medium'
-                  : 'border-transparent text-[#57606a] hover:text-[#1f2328]'
+                  ? 'border-[#CC0000] text-[#000000] font-medium'
+                  : 'border-transparent text-[#57606a] hover:text-[#000000]'
               }`}
             >
               <FileText className="w-3.5 h-3.5" />
@@ -1314,8 +1319,8 @@ export default function App() {
               }}
               className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[12px] border-b-2 cursor-pointer whitespace-nowrap ${
                 bottomTab === 'terminal' && !bottomCollapsed
-                  ? 'border-[#0969da] text-[#1f2328] font-medium'
-                  : 'border-transparent text-[#57606a] hover:text-[#1f2328]'
+                  ? 'border-[#CC0000] text-[#000000] font-medium'
+                  : 'border-transparent text-[#57606a] hover:text-[#000000]'
               }`}
             >
               <Terminal className="w-3.5 h-3.5" />
@@ -1329,8 +1334,8 @@ export default function App() {
               }}
               className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[12px] border-b-2 cursor-pointer whitespace-nowrap ${
                 bottomTab === 'problems' && !bottomCollapsed
-                  ? 'border-[#0969da] text-[#1f2328] font-medium'
-                  : 'border-transparent text-[#57606a] hover:text-[#1f2328]'
+                  ? 'border-[#CC0000] text-[#000000] font-medium'
+                  : 'border-transparent text-[#57606a] hover:text-[#000000]'
               }`}
             >
               <AlertTriangle className="w-3.5 h-3.5" />
@@ -1344,8 +1349,8 @@ export default function App() {
               }}
               className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[12px] border-b-2 cursor-pointer whitespace-nowrap ${
                 bottomTab === 'telemetry' && !bottomCollapsed
-                  ? 'border-[#0969da] text-[#1f2328] font-medium'
-                  : 'border-transparent text-[#57606a] hover:text-[#1f2328]'
+                  ? 'border-[#CC0000] text-[#000000] font-medium'
+                  : 'border-transparent text-[#57606a] hover:text-[#000000]'
               }`}
             >
               <Activity className="w-3.5 h-3.5" />
@@ -1355,7 +1360,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setBottomCollapsed((c) => !c)}
-            className="p-1 text-[#57606a] hover:text-[#1f2328] cursor-pointer"
+            className="p-1 text-[#57606a] hover:text-[#000000] cursor-pointer"
             aria-label={bottomCollapsed ? 'Expand bottom panel' : 'Collapse bottom panel'}
           >
             {bottomCollapsed ? <Plus className="w-3.5 h-3.5" /> : <Minus className="w-3.5 h-3.5" />}
@@ -1422,8 +1427,8 @@ export default function App() {
                         l.stream === 'error' || l.stream === 'stderr'
                           ? 'text-[#cf222e]'
                           : l.stream === 'command'
-                            ? 'text-[#0550ae] font-medium'
-                            : 'text-[#1f2328]'
+                            ? 'text-[#CC0000] font-medium'
+                            : 'text-[#000000]'
                       }
                     >
                       {l.text}
@@ -1447,8 +1452,8 @@ export default function App() {
                 metrics.status === 'SUCCESS'
                   ? 'text-[#1a7f37]'
                   : metrics.status === 'FAILED' || metrics.status === 'TOOLCHAIN_MISSING'
-                    ? 'text-[#cf222e]'
-                    : 'text-[#1f2328]'
+                    ? 'text-[#CC0000]'
+                    : 'text-[#000000]'
               }
             >
               {metrics.status}

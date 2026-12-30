@@ -93,11 +93,11 @@ export const BoardView: React.FC<BoardViewProps> = ({
             onClick={() => setZoom((z) => clampZoom(z - 0.2))}
             title="Zoom out board"
             aria-label="Zoom out board"
-            className="h-6 w-6 flex items-center justify-center border-r border-[#d0d7de] hover:bg-[#f3f5f7] text-[#1f2328] cursor-pointer"
+            className="h-6 w-6 flex items-center justify-center border-r border-[#d0d7de] hover:bg-[#f3f5f7] text-[#000000] cursor-pointer"
           >
             <Minus className="w-3 h-3" />
           </button>
-          <span className="px-1.5 text-[10.5px] font-mono tabular-nums text-[#1f2328]">
+          <span className="px-1.5 text-[10.5px] font-mono tabular-nums text-[#000000]">
             {Math.round(zoom * 100)}%
           </span>
           <button
@@ -105,7 +105,7 @@ export const BoardView: React.FC<BoardViewProps> = ({
             onClick={() => setZoom((z) => clampZoom(z + 0.2))}
             title="Zoom in board"
             aria-label="Zoom in board"
-            className="h-6 w-6 flex items-center justify-center border-l border-[#d0d7de] hover:bg-[#f3f5f7] text-[#1f2328] cursor-pointer"
+            className="h-6 w-6 flex items-center justify-center border-l border-[#d0d7de] hover:bg-[#f3f5f7] text-[#000000] cursor-pointer"
           >
             <Plus className="w-3 h-3" />
           </button>
@@ -114,7 +114,7 @@ export const BoardView: React.FC<BoardViewProps> = ({
             onClick={resetView}
             title="Reset zoom"
             aria-label="Reset board zoom"
-            className="h-6 w-6 flex items-center justify-center border-l border-[#d0d7de] hover:bg-[#f3f5f7] text-[#57606a] hover:text-[#1f2328] cursor-pointer"
+            className="h-6 w-6 flex items-center justify-center border-l border-[#d0d7de] hover:bg-[#f3f5f7] text-[#57606a] hover:text-[#000000] cursor-pointer"
           >
             <RotateCcw className="w-3 h-3" />
           </button>
@@ -156,7 +156,7 @@ export const BoardView: React.FC<BoardViewProps> = ({
                 const isActive = Boolean(assigned && assigned.length > 0);
                 const isConflict = conflictPins.has(pin.pinName);
                 const isSel = selectedPin === pin.pinName;
-                const stroke = isConflict ? '#cf222e' : isActive ? '#0969da' : isSel ? '#1a7f37' : 'transparent';
+                const stroke = isConflict ? '#CC0000' : isActive ? '#000000' : isSel ? '#1a7f37' : 'transparent';
 
                 return (
                   <g
@@ -182,7 +182,7 @@ export const BoardView: React.FC<BoardViewProps> = ({
                           cx={cx}
                           cy={cy}
                           r={42}
-                          fill={isConflict ? 'rgba(207,34,46,0.22)' : 'rgba(9,105,218,0.18)'}
+                          fill={isConflict ? 'rgba(204,0,0,0.22)' : 'rgba(0,0,0,0.16)'}
                           stroke={stroke}
                           strokeWidth={14}
                         />
@@ -190,7 +190,7 @@ export const BoardView: React.FC<BoardViewProps> = ({
                           cx={cx}
                           cy={cy}
                           r={16}
-                          fill={isConflict ? '#cf222e' : '#0969da'}
+                          fill={isConflict ? '#CC0000' : '#000000'}
                         />
                       </>
                     )}
@@ -205,7 +205,7 @@ export const BoardView: React.FC<BoardViewProps> = ({
                           textAnchor="end"
                           fontSize={72}
                           fontWeight={700}
-                          fill={isConflict ? '#cf222e' : '#1f2328'}
+                          fill={isConflict ? '#cf222e' : '#000000'}
                           fontFamily="var(--font-mono)"
                         >
                           {pin.pinName}
@@ -216,7 +216,7 @@ export const BoardView: React.FC<BoardViewProps> = ({
                           textAnchor="end"
                           fontSize={58}
                           fontWeight={600}
-                          fill={isConflict ? '#cf222e' : '#0969da'}
+                          fill={isConflict ? '#CC0000' : '#CC0000'}
                         >
                           {assigned[0].label.slice(0, 12)}
                         </text>
@@ -232,7 +232,7 @@ export const BoardView: React.FC<BoardViewProps> = ({
                           textAnchor="start"
                           fontSize={72}
                           fontWeight={700}
-                          fill={isConflict ? '#cf222e' : '#1f2328'}
+                          fill={isConflict ? '#cf222e' : '#000000'}
                           fontFamily="var(--font-mono)"
                         >
                           {pin.pinName}
@@ -260,12 +260,12 @@ export const BoardView: React.FC<BoardViewProps> = ({
       {/* Pin Assignment Table */}
       <div className="border-t border-[#d0d7de] bg-[#f6f8fa] px-3 py-2 shrink-0">
         <div className="flex items-center justify-between mb-1.5">
-          <span className="text-[12px] font-semibold text-[#1f2328]">Pin Assignment</span>
+          <span className="text-[12px] font-semibold text-[#000000]">Pin Assignment</span>
           <button
             type="button"
             onClick={onValidatePins}
             disabled={validating}
-            className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium border border-[#d0d7de] bg-white text-[#1f2328] hover:bg-[#eaeef2] disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium border border-[#d0d7de] bg-white text-[#000000] hover:bg-[#eaeef2] disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <RefreshCw className={`w-3 h-3 ${validating ? 'animate-spin' : ''}`} />
             Verify Pins
@@ -286,8 +286,8 @@ export const BoardView: React.FC<BoardViewProps> = ({
                     key={`${a.pinName}-${idx}`}
                     type="button"
                     onClick={() => onSelectPin(a.pinName)}
-                    className={`w-full text-left px-2 py-1 text-[11px] font-mono tabular-nums flex items-center justify-between hover:bg-[#f0f6fc] cursor-pointer ${
-                      isConflict ? 'bg-[#ffebe9] text-[#cf222e]' : selectedPin === a.pinName ? 'bg-[#ddf4ff]' : 'text-[#1f2328]'
+                    className={`w-full text-left px-2 py-1 text-[11px] font-mono tabular-nums flex items-center justify-between hover:bg-[#fdecec] cursor-pointer ${
+                      isConflict ? 'bg-[#fdecec] text-[#CC0000]' : selectedPin === a.pinName ? 'bg-[#fdecec] text-[#CC0000]' : 'text-[#000000]'
                     }`}
                   >
                     <span className="truncate">

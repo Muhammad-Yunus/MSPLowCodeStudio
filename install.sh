@@ -21,10 +21,12 @@ TI_SDK_URL="https://www.ti.com/tool/MSPM0-SDK"
 # CLI flags / overrides
 OPT_CCS_PATH=""
 OPT_SDK_PATH=""
+OPT_WORKSPACE_DIR=""
 OPT_SKIP_BUILD=0
 OPT_NON_INTERACTIVE=0
 
 # Resolved exact verified paths (strictly owned by CCS for CCS tools)
+RESOLVED_WORKSPACE_DIR=""
 RESOLVED_CCS_ROOT=""
 RESOLVED_CCS_VERSION=""
 RESOLVED_CCS_SUBDIR=""
@@ -124,13 +126,14 @@ MSP Low Code Studio — Linux Installer
 Usage: ./install.sh [options]
 
 Options:
-  --ccs-path <dir>     Explicit Code Composer Studio root path (must be >= ${MIN_CCS_VERSION})
-  --sdk-path <dir>     Explicit TI MSPM0 SDK root path
-  --skip-build         Skip npm run lint and npm run build
-  --non-interactive    Fail instead of prompting when required toolchain is missing
-  --log-file <file>    Custom log file path (default: logs/install-linux-<ts>.log)
-  --no-color           Disable ANSI colors in terminal output
-  -h, --help           Show this help message
+  --ccs-path <dir>       Explicit Code Composer Studio root path (must be >= ${MIN_CCS_VERSION})
+  --sdk-path <dir>       Explicit TI MSPM0 SDK root path
+  --workspace-dir <dir>  External project workspace dir (outside app folder; default: ~/MSP Low-Code Studio Workspace)
+  --skip-build           Skip npm run lint and npm run build
+  --non-interactive      Fail instead of prompting when required toolchain is missing
+  --log-file <file>      Custom log file path (default: logs/install-linux-<ts>.log)
+  --no-color             Disable ANSI colors in terminal output
+  -h, --help             Show this help message
 EOF
 }
 
@@ -145,6 +148,11 @@ parse_args() {
       --sdk-path)
         [[ $# -ge 2 ]] || { log_error "--sdk-path requires a directory argument"; exit 2; }
         OPT_SDK_PATH="$2"
+        shift 2
+        ;;
+      --workspace-dir)
+        [[ $# -ge 2 ]] || { log_error "--workspace-dir requires a directory argument"; exit 2; }
+        OPT_WORKSPACE_DIR="$2"
         shift 2
         ;;
       --skip-build)
@@ -706,9 +714,26 @@ install_and_build_app() {
     log_warn "Skipped lint and build (--skip-build)."
   fi
 
+  # Resolve & validate external workspace directory (MUST be outside application folder)
+  if [[ -n "${OPT_WORKSPACE_DIR}" ]]; then
+    RESOLVED_WORKSPACE_DIR="$(expand_user_path "${OPT_WORKSPACE_DIR}")"
+  else
+    RESOLVED_WORKSPACE_DIR="${HOME}/MSP Low-Code Studio Workspace"
+  fi
+  mkdir -p -- "${RESOLVED_WORKSPACE_DIR}"
+  local abs_ws abs_app
+  abs_ws="$(cd -- "${RESOLVED_WORKSPACE_DIR}" && pwd -P)"
+  abs_app="$(cd -- "${SCRIPT_DIR}" && pwd -P)"
+  if [[ "${abs_ws}" == "${abs_app}" || "${abs_ws}" == "${abs_app}/"* ]]; then
+    log_error "Workspace directory MUST be outside the application folder (${abs_app}). Got: ${abs_ws}"
+    return 1
+  fi
+  RESOLVED_WORKSPACE_DIR="${abs_ws}"
+  log_ok "External project workspace: ${RESOLVED_WORKSPACE_DIR}"
+
   # Persist exact verified paths safely into SQLite settings table via env vars (no injection!)
-  log_info "Saving verified CCS toolchain paths to local SQLite settings..."
-  mkdir -p -- "${SCRIPT_DIR}/data" "${SCRIPT_DIR}/workspace"
+  log_info "Saving verified CCS toolchain paths and external workspace to local SQLite settings..."
+  mkdir -p -- "${SCRIPT_DIR}/data"
   local persist_rc=0
   (
     cd -- "${SCRIPT_DIR}"
@@ -718,10 +743,13 @@ install_and_build_app() {
     MLC_DSLITE_PATH="${RESOLVED_DSLITE}" \
     MLC_JLINK_PATH="${RESOLVED_JLINK}" \
     MLC_OPENOCD_PATH="${RESOLVED_OPENOCD}" \
-    MLC_WORKSPACE_DIR="${SCRIPT_DIR}/workspace" \
+    MLC_WORKSPACE_DIR="${RESOLVED_WORKSPACE_DIR}" \
+    MLC_APP_DIR="${abs_app}" \
+    MLC_WS_EXPLICIT="${OPT_WORKSPACE_DIR:+1}" \
     MLC_DB_PATH="${SCRIPT_DIR}/data/msp_low_code_studio.db" \
     run_logged node --input-type=module -e "
     import Database from 'better-sqlite3';
+    import path from 'node:path';
     const db = new Database(process.env.MLC_DB_PATH);
     db.pragma('journal_mode = WAL');
     db.exec(\`
@@ -743,13 +771,22 @@ install_and_build_app() {
       );
     \`);
     const now = new Date().toISOString();
-    const existing = db.prepare('SELECT id FROM settings WHERE id = 1').get();
+    const appDir = path.resolve(process.env.MLC_APP_DIR || '');
+    const isInside = (p) => {
+      const rp = path.resolve(p || '');
+      return rp === appDir || rp.startsWith(appDir + path.sep);
+    };
+    const existing = db.prepare('SELECT id, workspace_dir FROM settings WHERE id = 1').get();
     if (existing) {
+      const nextWs = (process.env.MLC_WS_EXPLICIT === '1' || isInside(existing.workspace_dir))
+        ? (process.env.MLC_WORKSPACE_DIR || existing.workspace_dir)
+        : existing.workspace_dir;
       db.prepare(\`
         UPDATE settings SET
           ccs_path = ?,
           sdk_path = CASE WHEN ? <> '' THEN ? ELSE sdk_path END,
           sysconfig_path = CASE WHEN ? <> '' THEN ? ELSE sysconfig_path END,
+          workspace_dir = ?,
           dslite_path = CASE WHEN ? <> '' THEN ? ELSE dslite_path END,
           jlink_path = CASE WHEN ? <> '' THEN ? ELSE jlink_path END,
           openocd_path = CASE WHEN ? <> '' THEN ? ELSE openocd_path END,
@@ -759,6 +796,7 @@ install_and_build_app() {
         process.env.MLC_CCS_PATH || '',
         process.env.MLC_SDK_PATH || '', process.env.MLC_SDK_PATH || '',
         process.env.MLC_SYSCFG_PATH || '', process.env.MLC_SYSCFG_PATH || '',
+        nextWs,
         process.env.MLC_DSLITE_PATH || '', process.env.MLC_DSLITE_PATH || '',
         process.env.MLC_JLINK_PATH || '', process.env.MLC_JLINK_PATH || '',
         process.env.MLC_OPENOCD_PATH || '', process.env.MLC_OPENOCD_PATH || '',
@@ -820,6 +858,7 @@ print_summary() {
   else
     log_warn "TI MSPM0 SDK         : not configured (download at ${TI_SDK_URL})"
   fi
+  log_ok  "Project Workspace    : ${RESOLVED_WORKSPACE_DIR}"
   log_info "Optional J-Link      : ${RESOLVED_JLINK:-not found}"
   log_info "Optional OpenOCD     : ${RESOLVED_OPENOCD:-not found}"
   log_info "Full trace log       : ${LOG_FILE}"
