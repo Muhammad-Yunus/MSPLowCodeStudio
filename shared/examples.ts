@@ -729,7 +729,7 @@ export const EXAMPLE_PRESETS: ExamplePreset[] = [
           type: 'pin_digital_out',
           label: 'Pin_Relay',
           subtitle: '[PA0 / GPIO_OUT]',
-          x: 560,
+          x: 592,
           y: 96,
           pin: 'PA0',
           peripheral: 'GPIO',
@@ -737,7 +737,7 @@ export const EXAMPLE_PRESETS: ExamplePreset[] = [
           direction: 'OUTPUT',
           params: { pin: 'PA0', signal: 'GPIO_OUT', initialState: 'LOW', driveStrength: 'HIGH', comment: 'Safety Relay' },
         },
-        { id: 'stat_1', type: 'stat_reg', label: 'Stat_Safe', x: 560, y: 176, params: { bits: 1 } },
+        { id: 'stat_1', type: 'stat_reg', label: 'Stat_Safe', x: 592, y: 176, params: { bits: 1 } },
         { id: 'ctrl_1', type: 'ctrl_reg', label: 'Ctrl_Arm', x: 224, y: 208, params: { bits: 1, initValue: '0x01' } },
         {
           id: 'loop_1',

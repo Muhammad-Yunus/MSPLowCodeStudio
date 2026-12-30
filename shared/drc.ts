@@ -78,6 +78,237 @@ function isDomainCompatible(
 }
 
 /**
+ * Strict signal-level pin-to-pin hardware semantic rules for MSPM0G3507.
+ * Prevents electrically meaningless interconnects even within the same domain
+ * (e.g. UART TX -> I2C pin, Vss -> Vref, Timer TC -> UART clk, ADC data -> GPIO out,
+ * logic gate -> PWM CCP pin).
+ */
+function checkSignalSemantics(
+  srcNode: SchematicNode,
+  srcPort: PortDef,
+  dstNode: SchematicNode,
+  dstPort: PortDef
+): { ok: boolean; code?: string; reason?: string } {
+  const sType = srcNode.type;
+  const dType = dstNode.type;
+  const sId = srcPort.id;
+  const dId = dstPort.id;
+
+  // --- POWER RAIL ---
+  if (sType === 'vref') {
+    if (!((dType === 'adc12' || dType === 'dac12') && dId === 'vref')) {
+      return {
+        ok: false,
+        code: 'DRC_VREF_TARGET',
+        reason: `Vref output (${srcNode.label}) may only drive ADC12.vref or DAC12.vref, not ${dstNode.label}.${dstPort.label}.`,
+      };
+    }
+    return { ok: true };
+  }
+  if (sType === 'vss_gnd') {
+    const validNeg =
+      (dType === 'adc12' && dId === 'v_in_neg') ||
+      (dType === 'opa' && dId === 'in_neg') ||
+      (dType === 'comp' && dId === 'in_neg');
+    if (!validNeg) {
+      return {
+        ok: false,
+        code: 'DRC_GND_TARGET',
+        reason: `Ground node (${srcNode.label}) may only connect to analog negative reference inputs (ADC v_in-, OPA -, COMP -), not ${dstNode.label}.${dstPort.label}.`,
+      };
+    }
+    return { ok: true };
+  }
+
+  // --- COMMUNICATION PROTOCOLS (strict protocol isolation!) ---
+  if (srcPort.domain === 'comm' || dstPort.domain === 'comm') {
+    const allowedComm =
+      (sType === 'uart' && sId === 'tx' && dType === 'pin_uart' && dId === 'in') ||
+      (sType === 'pin_uart_rx' && sId === 'out' && dType === 'uart' && dId === 'rx') ||
+      (sType === 'i2c' && sId === 'bus' && dType === 'pin_i2c' && dId === 'in') ||
+      (sType === 'spi' && sId === 'bus' && dType === 'pin_spi' && dId === 'in') ||
+      (sType === 'mcan' && sId === 'tx' && dType === 'pin_mcan_tx' && dId === 'in') ||
+      (sType === 'pin_mcan_rx' && sId === 'out' && dType === 'mcan' && dId === 'rx');
+    if (!allowedComm) {
+      return {
+        ok: false,
+        code: 'DRC_PROTOCOL_MISMATCH',
+        reason: `Protocol mismatch: cannot connect ${srcNode.label}.${srcPort.label} (${sType}) to ${dstNode.label}.${dstPort.label} (${dType}). Match UART↔UART, I2C↔I2C, SPI↔SPI, and CAN-FD↔CAN-FD pins.`,
+      };
+    }
+    return { ok: true };
+  }
+
+  // --- CLOCK VS HARDWARE EVENT TRIGGER ---
+  if (srcPort.domain === 'clock') {
+    if (sType === 'sysclock' && sId === 'clk') {
+      const validClkTargets = new Set([
+        'timer_g:clk',
+        'pwm_timer:clk',
+        'uart:clk',
+        'i2c:clk',
+        'spi:clk',
+        'mcan:clk',
+        'filter_lp:clk',
+      ]);
+      if (!validClkTargets.has(`${dType}:${dId}`)) {
+        return {
+          ok: false,
+          code: 'DRC_CLOCK_TARGET',
+          reason: `System clock (${srcNode.label}.clk) may only drive peripheral 'clk' inputs (not event triggers like ${dstNode.label}.${dstPort.label}).`,
+        };
+      }
+      return { ok: true };
+    }
+    if (sType === 'timer_g' && sId === 'tc') {
+      const validTrigTargets = new Set(['adc12:soc', 'dma:drq']);
+      if (!validTrigTargets.has(`${dType}:${dId}`)) {
+        return {
+          ok: false,
+          code: 'DRC_TRIGGER_TARGET',
+          reason: `Timer terminal-count pulse (${srcNode.label}.tc) may only trigger event inputs (ADC.soc or DMA.drq), not ${dstNode.label}.${dstPort.label}.`,
+        };
+      }
+      return { ok: true };
+    }
+  }
+
+  // --- INTERRUPT / EVENT DOMAIN ---
+  if (srcPort.domain === 'isr') {
+    const validIsrTarget =
+      (dType === 'isr_event' && dId === 'in') ||
+      (dType === 'rtos_task' && dId === 'trig');
+    if (!validIsrTarget) {
+      return {
+        ok: false,
+        code: 'DRC_ISR_TARGET',
+        reason: `Interrupt/Event signal (${srcNode.label}.${srcPort.label}) may only drive ISR Handler or Periodic Task trigger ports.`,
+      };
+    }
+    return { ok: true };
+  }
+
+  // --- ANALOG DOMAIN ---
+  if (srcPort.domain === 'analog') {
+    const validAnalogSrc =
+      (sType === 'pin_analog_in' && sId === 'out') ||
+      (sType === 'opa' && sId === 'out') ||
+      (sType === 'dac12' && sId === 'out');
+    const validAnalogDst =
+      (dType === 'adc12' && (dId === 'v_in_pos' || dId === 'v_in_neg')) ||
+      (dType === 'opa' && (dId === 'in_pos' || dId === 'in_neg')) ||
+      (dType === 'comp' && (dId === 'in_pos' || dId === 'in_neg'));
+    if (!validAnalogSrc || !validAnalogDst) {
+      return {
+        ok: false,
+        code: 'DRC_ANALOG_TARGET',
+        reason: `Invalid analog route: ${srcNode.label}.${srcPort.label} cannot drive ${dstNode.label}.${dstPort.label}.`,
+      };
+    }
+    return { ok: true };
+  }
+
+  // --- DIGITAL DOMAIN (strict separation of PWM CCP, 1-bit GPIO/logic, and multi-bit DSP/data buses!) ---
+  if (srcPort.domain === 'digital') {
+    const isPwmOut = sType === 'pwm_timer' && (sId === 'pwm0' || sId === 'pwm1');
+    const isPwmPin = dType === 'pin_pwm_out' && dId === 'in';
+
+    if (isPwmOut && !isPwmPin) {
+      return {
+        ok: false,
+        code: 'DRC_PWM_TARGET',
+        reason: `Hardware PWM output (${srcNode.label}.${srcPort.label}) may only connect to a PWM Output Pin (IOMUX timer CCP pad), not ${dstNode.label}.${dstPort.label}.`,
+      };
+    }
+    if (isPwmPin && !isPwmOut) {
+      return {
+        ok: false,
+        code: 'DRC_PWM_SOURCE',
+        reason: `PWM Output Pin (${dstNode.label}) requires a Timer PWM output (pwm0/pwm1), not ${srcNode.label}.${srcPort.label}.`,
+      };
+    }
+
+    const multiBitSources = new Set(['adc12', 'filter_lp', 'mathacl', 'pid']);
+    const oneBitSources = new Set([
+      'pin_digital_in',
+      'logic_and',
+      'logic_or',
+      'logic_not',
+      'compare',
+      'comp',
+      'ctrl_reg',
+      'rtos_task',
+      'delay',
+      'custom_c',
+    ]);
+
+    // 1-bit Digital Output Pin cannot take raw 12-bit/32-bit buses
+    if (dType === 'pin_digital_out' && multiBitSources.has(sType)) {
+      return {
+        ok: false,
+        code: 'DRC_WIDTH_MISMATCH',
+        reason: `Bus width mismatch: ${srcNode.label}.${srcPort.label} is a multi-bit data bus and cannot directly drive 1-bit Digital Output Pin ${dstNode.label}. Route through a Compare block first.`,
+      };
+    }
+
+    // DSP Filter and PID require numeric data / register sources (not raw 1-bit button/gate)
+    if (dType === 'filter_lp' && dId === 'in') {
+      const validDspSrc = new Set(['adc12', 'filter_lp', 'mathacl', 'pid', 'ctrl_reg', 'custom_c']);
+      if (!validDspSrc.has(sType)) {
+        return {
+          ok: false,
+          code: 'DRC_DSP_SOURCE',
+          reason: `DSP Filter input (${dstNode.label}.in) expects numeric sample data (ADC, Filter, MATHACL, PID, or CtrlReg), not 1-bit ${srcNode.label}.${srcPort.label}.`,
+        };
+      }
+    }
+
+    if (dType === 'pid' && (dId === 'sp' || dId === 'fb')) {
+      const validPidSrc = new Set(['adc12', 'filter_lp', 'mathacl', 'pid', 'ctrl_reg', 'custom_c']);
+      if (!validPidSrc.has(sType)) {
+        return {
+          ok: false,
+          code: 'DRC_PID_SOURCE',
+          reason: `PID input (${dstNode.label}.${dstPort.label}) expects numeric data (ADC, Filter, MATHACL, or CtrlReg), not ${srcNode.label}.${srcPort.label}.`,
+        };
+      }
+    }
+
+    // Logic gates require boolean/register/bit-level sources (not raw PWM pads or unthresholded peripherals)
+    if ((dType === 'logic_and' || dType === 'logic_or' || dType === 'logic_not') && !oneBitSources.has(sType)) {
+      return {
+        ok: false,
+        code: 'DRC_LOGIC_SOURCE',
+        reason: `Logic gate (${dstNode.label}) expects a digital bit/register input (Button, Gate, Compare, COMP, CtrlReg), not ${srcNode.label}.${srcPort.label}.`,
+      };
+    }
+
+    // DAC12 requires numeric data or periodic waveform task trigger
+    if (dType === 'dac12' && dId === 'data') {
+      const validDacSrc = new Set(['adc12', 'filter_lp', 'mathacl', 'pid', 'ctrl_reg', 'rtos_task', 'custom_c']);
+      if (!validDacSrc.has(sType)) {
+        return {
+          ok: false,
+          code: 'DRC_DAC_SOURCE',
+          reason: `DAC12 data input (${dstNode.label}.data) expects numeric sample data or waveform task, not ${srcNode.label}.${srcPort.label}.`,
+        };
+      }
+    }
+
+    // Delay input expects a digital trigger/enable signal
+    if (dType === 'delay' && dId === 'in' && multiBitSources.has(sType)) {
+      return {
+        ok: false,
+        code: 'DRC_DELAY_SOURCE',
+        reason: `Delay enable input (${dstNode.label}.en) expects a 1-bit enable/task signal, not multi-bit ${srcNode.label}.${srcPort.label}.`,
+      };
+    }
+  }
+
+  return { ok: true };
+}
+
+/**
  * Validates whether two schematic ports can be electrically connected.
  * Automatically normalizes direction if the user drags from input -> output.
  */
@@ -156,13 +387,14 @@ export function checkWireCompatibility(
     };
   }
 
-  // Vref block can only feed VREF power ports
-  if (srcNode.type === 'vref' && dstPort.domain === 'power' && dstPort.id !== 'vref') {
+  // Strict pin-to-pin signal semantics
+  const sem = checkSignalSemantics(srcNode, srcPort, dstNode, dstPort);
+  if (!sem.ok) {
     return {
       allowed: false,
       severity: 'error',
-      code: 'DRC_VREF_TARGET',
-      message: `Vref output must connect to a peripheral 'vref' input pin, not ${dstNode.label}.${dstPort.label}.`,
+      code: sem.code || 'DRC_SIGNAL_MISMATCH',
+      message: sem.reason || 'Incompatible signal connection.',
     };
   }
 
@@ -449,7 +681,7 @@ export function runSchematicDRC(graph: SchematicGraph): DrcReport {
         pushErr('DRC_INVALID_LITERAL', `${node.label}: Reset value '${val}' must be a valid decimal or hex literal (e.g. 0x00).`, { nodeId: node.id });
       }
     } else if (node.type === 'pin_pwm_out') {
-      // Check connected PWM timer matches signal peripheral instance
+      // Check connected PWM timer matches signal peripheral instance AND capture/compare channel
       const incoming = graph.edges.filter((e) => e.targetNodeId === node.id);
       for (const edge of incoming) {
         const src = nodeMap.get(edge.sourceNodeId);
@@ -462,6 +694,15 @@ export function runSchematicDRC(graph: SchematicGraph): DrcReport {
               `Peripheral mismatch: ${src.label} uses ${pwmInst}, but ${node.label} is mapped to ${pinSig}.`,
               { edgeId: edge.id, nodeId: node.id, pin: String(node.pin || node.params.pin || '') }
             );
+          } else if (pinSig) {
+            const expectedCc = edge.sourcePortId === 'pwm1' ? '_C1' : src.params.ccChannel === 'CC1' ? '_C1' : '_C0';
+            if (!pinSig.endsWith(expectedCc)) {
+              pushErr(
+                'DRC_PWM_CHANNEL_MISMATCH',
+                `PWM channel mismatch: ${src.label}.${edge.sourcePortId} expects *${expectedCc}, but ${node.label} is mapped to ${pinSig}.`,
+                { edgeId: edge.id, nodeId: node.id, pin: String(node.pin || node.params.pin || '') }
+              );
+            }
           }
         }
       }
@@ -476,6 +717,12 @@ export function runSchematicDRC(graph: SchematicGraph): DrcReport {
             pushErr(
               'DRC_UART_INSTANCE_MISMATCH',
               `Peripheral mismatch: ${src.label} uses ${uartInst}, but ${node.label} is mapped to ${pinSig}.`,
+              { edgeId: edge.id, nodeId: node.id, pin: String(node.pin || node.params.pin || '') }
+            );
+          } else if (pinSig && !pinSig.endsWith('_TX') && !pinSig.endsWith('_RTS')) {
+            pushErr(
+              'DRC_UART_DIR_MISMATCH',
+              `Direction mismatch: ${src.label}.tx cannot drive ${pinSig} on ${node.label}. Select a UART TX pin.`,
               { edgeId: edge.id, nodeId: node.id, pin: String(node.pin || node.params.pin || '') }
             );
           }
@@ -524,6 +771,46 @@ export function runSchematicDRC(graph: SchematicGraph): DrcReport {
             pushErr(
               'DRC_SPI_INSTANCE_MISMATCH',
               `Peripheral mismatch: ${src.label} uses ${inst}, but ${node.label} is mapped to ${pinSig}.`,
+              { edgeId: edge.id, nodeId: node.id, pin: String(node.pin || node.params.pin || '') }
+            );
+          }
+        }
+      }
+    } else if (node.type === 'pin_mcan_tx') {
+      const pinSig = String(node.signal || node.params.signal || '').toUpperCase();
+      if (pinSig && pinSig !== 'CANFD0_TX') {
+        pushErr('DRC_MCAN_SIGNAL_MISMATCH', `${node.label} must be mapped to CANFD0_TX, not ${pinSig}.`, {
+          nodeId: node.id,
+          pin: String(node.pin || node.params.pin || ''),
+        });
+      }
+    } else if (node.type === 'pin_mcan_rx') {
+      const pinSig = String(node.signal || node.params.signal || '').toUpperCase();
+      if (pinSig && pinSig !== 'CANFD0_RX') {
+        pushErr('DRC_MCAN_SIGNAL_MISMATCH', `${node.label} must be mapped to CANFD0_RX, not ${pinSig}.`, {
+          nodeId: node.id,
+          pin: String(node.pin || node.params.pin || ''),
+        });
+      }
+    } else if (node.type === 'pin_analog_in') {
+      const pinSig = String(node.signal || node.params.signal || '').toUpperCase();
+      const outgoing = graph.edges.filter((e) => e.sourceNodeId === node.id);
+      for (const edge of outgoing) {
+        const dst = nodeMap.get(edge.targetNodeId);
+        if (dst && (dst.type === 'adc12' || dst.type === 'opa' || dst.type === 'comp')) {
+          const inst = String(dst.params.instance || '').toUpperCase();
+          const sigPrefix = pinSig.split('_')[0];
+          if (
+            inst &&
+            sigPrefix &&
+            ((dst.type === 'adc12' && sigPrefix.startsWith('ADC')) ||
+              (dst.type === 'opa' && sigPrefix.startsWith('OPA')) ||
+              (dst.type === 'comp' && sigPrefix.startsWith('COMP'))) &&
+            sigPrefix !== inst
+          ) {
+            pushErr(
+              'DRC_ANALOG_INSTANCE_MISMATCH',
+              `Peripheral mismatch: ${node.label} uses ${pinSig}, but connected block ${dst.label} is configured as ${inst}.`,
               { edgeId: edge.id, nodeId: node.id, pin: String(node.pin || node.params.pin || '') }
             );
           }

@@ -1,5 +1,5 @@
 import React from 'react';
-import { DOMAIN_COLORS, getComponentDef } from '../../shared/catalog.ts';
+import { DOMAIN_COLORS, getComponentDef, snapToGrid } from '../../shared/catalog.ts';
 import type { BlockTheme, PortDef, SchematicNode } from '../../shared/types.ts';
 
 interface ThemePalette {
@@ -71,17 +71,20 @@ const THEME_MAP: Record<BlockTheme, ThemePalette> = {
 
 export function getPortAnchor(node: SchematicNode, port: PortDef): { x: number; y: number } {
   const def = getComponentDef(node.type);
-  const w = def?.width ?? 140;
+  const w = def?.width ?? 144;
+  const h = def?.height ?? 80;
+  const nx = snapToGrid(node.x);
+  const ny = snapToGrid(node.y);
   if (port.side === 'top') {
-    return { x: node.x + (port.xOffset ?? w / 2), y: node.y + port.yOffset };
+    return { x: snapToGrid(nx + (port.xOffset ?? w / 2)), y: snapToGrid(ny + port.yOffset) };
   }
   if (port.side === 'bottom') {
-    return { x: node.x + (port.xOffset ?? w / 2), y: node.y + (def?.height ?? 80) };
+    return { x: snapToGrid(nx + (port.xOffset ?? w / 2)), y: snapToGrid(ny + h) };
   }
   if (port.side === 'left') {
-    return { x: node.x, y: node.y + port.yOffset };
+    return { x: nx, y: snapToGrid(ny + port.yOffset) };
   }
-  return { x: node.x + w, y: node.y + port.yOffset };
+  return { x: snapToGrid(nx + w), y: snapToGrid(ny + port.yOffset) };
 }
 
 function renderSymbol(symbol: string, cx: number, cy: number) {
@@ -301,7 +304,7 @@ export const SchematicBlockSvg: React.FC<SchematicBlockProps> = ({
 
   return (
     <g
-      transform={`translate(${node.x}, ${node.y})`}
+      transform={`translate(${snapToGrid(node.x)}, ${snapToGrid(node.y)})`}
       onMouseDown={(e) => onMouseDown(e, node)}
       className="cursor-move select-none"
       data-node-id={node.id}
@@ -468,10 +471,15 @@ export const SchematicBlockSvg: React.FC<SchematicBlockProps> = ({
         </g>
       )}
 
-      {/* Explicit Named Hollow Square Ports */}
+      {/* Explicit Named Hollow Square Ports (dead-center on exact 16px grid dots) */}
       {def.ports.map((port) => {
-        const px = port.side === 'top' ? (port.xOffset ?? w / 2) : port.side === 'left' ? 0 : w;
-        const py = port.yOffset;
+        const px =
+          port.side === 'top' || port.side === 'bottom'
+            ? snapToGrid(port.xOffset ?? w / 2)
+            : port.side === 'left'
+              ? 0
+              : snapToGrid(w);
+        const py = port.side === 'bottom' ? snapToGrid(h) : snapToGrid(port.yOffset);
         const color = DOMAIN_COLORS[port.domain];
         const showLabel = !isMinimalPin && !isVref && !isGnd && !isIsr;
         const compat = portCompatibility?.[port.id];

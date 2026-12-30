@@ -11,6 +11,11 @@ import type {
   SignalDomain,
 } from '../../shared/types.ts';
 import { SchematicBlockSvg, getPortAnchor } from './SchematicBlockSvg.tsx';
+import {
+  detectNetJunctions,
+  routeDraftWire,
+  routeSchematicEdges,
+} from '../lib/schematicRouter.ts';
 
 interface SchematicCanvasProps {
   graph: SchematicGraph;
@@ -29,88 +34,6 @@ interface SchematicCanvasProps {
   onDropComponent: (type: string, x: number, y: number) => void;
   onWireRejected: (message: string) => void;
   onProbeInspect: (target: { kind: 'node' | 'edge'; label: string; info: string }) => void;
-}
-
-/**
- * STRICT GRID-SNAPPED 90-degree orthogonal polyline router.
- * Every vertex (start, end, bend, horizontal, and vertical segment) lands EXACTLY
- * on a GRID_SIZE (16px) dot — zero in-between lines and zero rounded corners.
- */
-function buildOrthogonalPoints(
-  rawX1: number,
-  rawY1: number,
-  rawX2: number,
-  rawY2: number,
-  sourceSide: PortDef['side'] = 'right',
-  targetSide: PortDef['side'] = 'left'
-): { x: number; y: number }[] {
-  const x1 = snapToGrid(rawX1);
-  const y1 = snapToGrid(rawY1);
-  const x2 = snapToGrid(rawX2);
-  const y2 = snapToGrid(rawY2);
-
-  // Straight horizontal or vertical line directly on grid dots
-  if (y1 === y2 && ((sourceSide === 'right' && targetSide === 'left' && x2 >= x1) || (sourceSide === 'left' && targetSide === 'right' && x2 <= x1))) {
-    return [
-      { x: x1, y: y1 },
-      { x: x2, y: y1 },
-    ];
-  }
-
-  // Top-mounted ground / vertical exit
-  if (sourceSide === 'top') {
-    const exitY = Math.min(y1 - GRID_SIZE, y2);
-    const trunkX = targetSide === 'left' ? x2 - GRID_SIZE * 2 : x2 + GRID_SIZE * 2;
-    if (exitY === y2) {
-      return [
-        { x: x1, y: y1 },
-        { x: x1, y: y2 },
-        { x: x2, y: y2 },
-      ];
-    }
-    return [
-      { x: x1, y: y1 },
-      { x: x1, y: exitY },
-      { x: trunkX, y: exitY },
-      { x: trunkX, y: y2 },
-      { x: x2, y: y2 },
-    ];
-  }
-
-  // Standard forward left -> right route snapped to 16px mid column
-  if (sourceSide === 'right' && targetSide === 'left' && x2 >= x1 + GRID_SIZE * 2) {
-    const midX = snapToGrid((x1 + x2) / 2);
-    return [
-      { x: x1, y: y1 },
-      { x: midX, y: y1 },
-      { x: midX, y: y2 },
-      { x: x2, y: y2 },
-    ];
-  }
-
-  // Reverse / wrap-around route (e.g. Opamp out -> Filter in, Compare ISR -> ISR flag)
-  const stub = GRID_SIZE * 2;
-  const outX = snapToGrid(sourceSide === 'left' ? x1 - stub : x1 + stub);
-  const inX = snapToGrid(targetSide === 'right' ? x2 + stub : x2 - stub);
-  const midY = snapToGrid((y1 + y2) / 2);
-
-  if (outX === inX) {
-    return [
-      { x: x1, y: y1 },
-      { x: outX, y: y1 },
-      { x: outX, y: y2 },
-      { x: x2, y: y2 },
-    ];
-  }
-
-  return [
-    { x: x1, y: y1 },
-    { x: outX, y: y1 },
-    { x: outX, y: midY },
-    { x: inX, y: midY },
-    { x: inX, y: y2 },
-    { x: x2, y: y2 },
-  ];
 }
 
 function pointsToSvgString(pts: { x: number; y: number }[]): string {
@@ -377,41 +300,14 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
     }
   };
 
-  // Precompute all snapped orthogonal edge polylines + exact branch junction points
-  const routedEdges = useMemo(() => {
-    return graph.edges
-      .map((edge) => {
-        const srcNode = nodeMap.get(edge.sourceNodeId);
-        const dstNode = nodeMap.get(edge.targetNodeId);
-        if (!srcNode || !dstNode) return null;
-        const srcDef = getComponentDef(srcNode.type);
-        const dstDef = getComponentDef(dstNode.type);
-        const srcPort = srcDef?.ports.find((p) => p.id === edge.sourcePortId);
-        const dstPort = dstDef?.ports.find((p) => p.id === edge.targetPortId);
-        if (!srcPort || !dstPort) return null;
+  // Precompute all strict obstacle-avoiding orthogonal edge polylines + exact T-junction dots
+  const routedEdges = useMemo(
+    () => routeSchematicEdges(graph.nodes, graph.edges, DOMAIN_COLORS),
+    [graph.nodes, graph.edges]
+  );
 
-        const p1 = getPortAnchor(srcNode, srcPort);
-        const p2 = getPortAnchor(dstNode, dstPort);
-        const pts = buildOrthogonalPoints(p1.x, p1.y, p2.x, p2.y, srcPort.side, dstPort.side);
-        return { edge, pts, color: DOMAIN_COLORS[edge.domain] || '#1a7f37' };
-      })
-      .filter((item): item is { edge: SchematicEdge; pts: { x: number; y: number }[]; color: string } => Boolean(item));
-  }, [graph.edges, nodeMap]);
-
-  // Detect exact grid-snapped branch junctions where 2+ routed wires share a bend or stem vertex
-  const junctions = useMemo(() => {
-    const map = new Map<string, { x: number; y: number; color: string; count: number }>();
-    for (const { pts, color } of routedEdges) {
-      // Check interior vertices (bends / trunk splits)
-      for (let i = 1; i < pts.length - 1; i++) {
-        const key = `${pts[i].x},${pts[i].y}`;
-        const prev = map.get(key);
-        if (prev) prev.count += 1;
-        else map.set(key, { x: pts[i].x, y: pts[i].y, color, count: 1 });
-      }
-    }
-    return Array.from(map.values()).filter((j) => j.count >= 2);
-  }, [routedEdges]);
+  // Detect exact grid-snapped branch junctions where a same-net wire splits off a shared trunk
+  const junctions = useMemo(() => detectNetJunctions(routedEdges), [routedEdges]);
 
   // Minimap bounds
   const minimapBounds = useMemo(() => {
@@ -436,9 +332,7 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
     };
   }, [graph.nodes]);
 
-  const gridStepScreen = GRID_SIZE * viewport.zoom;
-  const gridOffsetX = ((viewport.x % gridStepScreen) + gridStepScreen) % gridStepScreen;
-  const gridOffsetY = ((viewport.y % gridStepScreen) + gridStepScreen) % gridStepScreen;
+  const dotRadiusWorld = Math.max(0.75, 1.0 / Math.sqrt(viewport.zoom));
 
   return (
     <div
@@ -505,22 +399,29 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
         </div>
       )}
 
-      {/* Main SVG Schematic Scene with 1:1 Synchronized Dot-Grid Pattern */}
+      {/* Main SVG Schematic Scene with exact world-space 16px dot-grid (zero clipping, zero drift) */}
       <svg className="w-full h-full block" onMouseDown={handleCanvasMouseDown}>
         <defs>
           <pattern
             id="mlc-dot-grid"
-            width={gridStepScreen}
-            height={gridStepScreen}
-            x={gridOffsetX}
-            y={gridOffsetY}
+            width={GRID_SIZE}
+            height={GRID_SIZE}
+            x={-GRID_SIZE / 2}
+            y={-GRID_SIZE / 2}
             patternUnits="userSpaceOnUse"
+            patternTransform={`translate(${viewport.x} ${viewport.y}) scale(${viewport.zoom})`}
           >
-            <circle cx={0} cy={0} r={Math.max(0.8, 0.95 * viewport.zoom)} fill="#aeb9c6" />
+            <circle
+              cx={GRID_SIZE / 2}
+              cy={GRID_SIZE / 2}
+              r={dotRadiusWorld}
+              fill="#aeb9c6"
+              shapeRendering="geometricPrecision"
+            />
           </pattern>
         </defs>
 
-        {/* Grid background layer guaranteed synced with scene coordinates (0,0) */}
+        {/* Grid background layer shares the exact same transform matrix as nodes, ports, and wires */}
         <rect x="0" y="0" width="100%" height="100%" fill="url(#mlc-dot-grid)" pointerEvents="none" />
 
         <g transform={`translate(${viewport.x}, ${viewport.y}) scale(${viewport.zoom})`}>
@@ -581,17 +482,17 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
             />
           ))}
 
-          {/* Active Wire Draft (snapped live to 16px grid dots) */}
+          {/* Active Wire Draft (snapped live to 16px grid dots, avoids blocks) */}
           {wireDraft && (
             <polyline
               points={pointsToSvgString(
-                buildOrthogonalPoints(
+                routeDraftWire(
+                  graph.nodes,
                   wireDraft.startX,
                   wireDraft.startY,
                   wireDraft.currX,
                   wireDraft.currY,
-                  wireDraft.sourceSide,
-                  'left'
+                  wireDraft.sourceSide
                 )
               )}
               fill="none"

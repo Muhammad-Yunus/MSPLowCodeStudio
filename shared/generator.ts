@@ -613,6 +613,17 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
       } else if (node.type === 'pin_i2c') {
         cLines.push(`    DL_GPIO_initPeripheralInputFunctionFeatures(${id}_IOMUX, ${id}_IOMUX_FUNC, DL_GPIO_INVERSION_DISABLE, DL_GPIO_RESISTOR_PULL_UP, DL_GPIO_HYSTERESIS_DISABLE, DL_GPIO_WAKEUP_DISABLE);`);
         cLines.push(`    DL_GPIO_enableHiZ(${id}_IOMUX);`);
+      } else if (node.type === 'pin_spi') {
+        const sig = String(node.signal || node.params.signal || '').toUpperCase();
+        const spiSrc = getConnectedSources(graph, node.id, 'in')[0];
+        const isPeripheral = spiSrc?.params.mode === 'PERIPHERAL';
+        const isInputPin = isPeripheral ? !sig.includes('POCI') : sig.includes('POCI');
+        if (isInputPin) {
+          cLines.push(`    DL_GPIO_initPeripheralInputFunctionFeatures(${id}_IOMUX, ${id}_IOMUX_FUNC, DL_GPIO_INVERSION_DISABLE, DL_GPIO_RESISTOR_NONE, DL_GPIO_HYSTERESIS_DISABLE, DL_GPIO_WAKEUP_DISABLE);`);
+        } else {
+          cLines.push(`    DL_GPIO_initPeripheralOutputFunction(${id}_IOMUX, ${id}_IOMUX_FUNC);`);
+          cLines.push(`    DL_GPIO_enableOutput(${id}_PORT, ${id}_PIN);`);
+        }
       } else {
         cLines.push(`    DL_GPIO_initPeripheralInputFunctionFeatures(${id}_IOMUX, ${id}_IOMUX_FUNC, DL_GPIO_INVERSION_DISABLE, DL_GPIO_RESISTOR_NONE, DL_GPIO_HYSTERESIS_DISABLE, DL_GPIO_WAKEUP_DISABLE);`);
       }
@@ -709,6 +720,10 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
           : vrefConnected || vrefSrc === 'VREF_INTERNAL'
             ? 'DL_ADC12_REFERENCE_VOLTAGE_INTREF'
             : 'DL_ADC12_REFERENCE_VOLTAGE_VDDA';
+      const socSources = getConnectedSources(graph, node.id, 'soc');
+      const isHwTriggered = socSources.some((s) => s.type === 'timer_g');
+      const trigSrcEnum = isHwTriggered ? 'DL_ADC12_TRIG_SRC_EVENT' : 'DL_ADC12_TRIG_SRC_SOFTWARE';
+      const repeatModeEnum = isHwTriggered ? 'DL_ADC12_REPEAT_MODE_ENABLED' : 'DL_ADC12_REPEAT_MODE_ENABLED';
       const avg = Number(node.params.averaging || 1);
       const avgEnum = avg > 1 ? 'DL_ADC12_AVERAGING_MODE_ENABLED' : 'DL_ADC12_AVERAGING_MODE_DISABLED';
       cLines.push(`    static const DL_ADC12_ClockConfig clk_${id} = {`);
@@ -720,8 +735,10 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
       cLines.push(`    DL_ADC12_enablePower(${id}_INST);`);
       cLines.push(`    delay_cycles(POWER_STARTUP_DELAY);`);
       cLines.push(`    DL_ADC12_setClockConfig(${id}_INST, (DL_ADC12_ClockConfig *) &clk_${id});`);
-      cLines.push(`    DL_ADC12_initSingleSampleMode(${id}_INST, DL_ADC12_REPEAT_MODE_ENABLED, DL_ADC12_SAMPLING_SOURCE_AUTO, DL_ADC12_TRIG_SRC_SOFTWARE, DL_ADC12_SAMP_CONV_RES_12_BIT, DL_ADC12_SAMP_CONV_DATA_FORMAT_UNSIGNED);`);
-      cLines.push(`    DL_ADC12_setResolution(${id}_INST, ${resEnum});`);
+      cLines.push(`    DL_ADC12_initSingleSampleMode(${id}_INST, ${repeatModeEnum}, DL_ADC12_SAMPLING_SOURCE_AUTO, ${trigSrcEnum}, ${resEnum}, DL_ADC12_SAMP_CONV_DATA_FORMAT_UNSIGNED);`);
+      if (isHwTriggered) {
+        cLines.push(`    DL_ADC12_setSubscriberChanID(${id}_INST, 1U);`);
+      }
       if (avg > 1) {
         cLines.push(`    DL_ADC12_configHwAverage(${id}_INST, DL_ADC12_HW_AVG_NUM_ACC_${avg}, DL_ADC12_HW_AVG_DEN_DIV_BY_${avg});`);
       }
@@ -826,6 +843,11 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
       cLines.push(`    delay_cycles(POWER_STARTUP_DELAY);`);
       cLines.push(`    DL_TimerG_setClockConfig(${id}_INST, (DL_TimerG_ClockConfig *) &clk_${id});`);
       cLines.push(`    DL_TimerG_initTimerMode(${id}_INST, (DL_TimerG_TimerConfig *) &cfg_${id});`);
+      const tcTargets = getConnectedTargets(graph, node.id, 'tc');
+      if (tcTargets.some((t) => t.type === 'adc12' || t.type === 'dma')) {
+        cLines.push(`    DL_TimerG_setPublisherChanID(${id}_INST, DL_TIMER_PUBLISHER_INDEX_0, 1U);`);
+        cLines.push(`    DL_TimerG_enableEvent(${id}_INST, DL_TIMER_EVENT_ROUTE_1, DL_TIMER_EVENT_ZERO_EVENT);`);
+      }
       cLines.push(`    DL_TimerG_enableInterrupt(${id}_INST, DL_TIMERG_INTERRUPT_ZERO_EVENT);`);
       cLines.push(`    NVIC_EnableIRQ(${id}_INST_INT_IRQN);`);
       cLines.push(`    DL_TimerG_enableClock(${id}_INST);`);
@@ -1240,7 +1262,7 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
     }
   }
 
-  // Deterministic ADC IRQ Handler (following REAL analog/digital data edges!)
+  // Deterministic ADC IRQ Handler (following REAL wired data edges!)
   for (const adc of adcNodes) {
     const adcId = sanitizeCIdent(adc.label).toUpperCase();
     const inst = String(adc.params.instance || 'ADC0');
@@ -1250,6 +1272,64 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
       ...dataTargets.filter((n) => n.type === 'compare'),
       ...connectedFilters.flatMap((f) => getConnectedTargets(graph, f.id, 'out').filter((n) => n.type === 'compare')),
     ];
+    const emitCompareBlock = (cmp: SchematicNode, varExpr: string) => {
+      const op = String(cmp.params.operator || '>');
+      const thresh = Number(cmp.params.threshold ?? 2048);
+      const connectedIsrs = getConnectedTargets(graph, cmp.id, 'isr').filter((n) => n.type === 'isr_event');
+      const cmpOutPins = getConnectedTargets(graph, cmp.id, 'out').filter((n) => n.type === 'pin_digital_out');
+      const cmpOutRegs = getConnectedTargets(graph, cmp.id, 'out').filter((n) => n.type === 'stat_reg');
+      cLines.push(`            if (${varExpr} ${op} ${thresh}) {`);
+      for (const p of cmpOutPins) {
+        const pid = sanitizeCIdent(p.label).toUpperCase();
+        cLines.push(`                DL_GPIO_setPins(${pid}_PORT, ${pid}_PIN);`);
+      }
+      for (const r of cmpOutRegs) {
+        cLines.push(`                g_${sanitizeCIdent(r.label)} = 1U;`);
+      }
+      if (connectedIsrs.length > 0) {
+        for (const isr of connectedIsrs) {
+          const code = String(isr.params.handlerCode || '').trim();
+          cLines.push(`                /* ${isr.label} */`);
+          if (code) cLines.push(`                ${code}`);
+        }
+      } else if (cmpOutPins.length === 0 && cmpOutRegs.length === 0 && uartNodes.length > 0) {
+        const uId = sanitizeCIdent(uartNodes[0].label).toUpperCase();
+        cLines.push(`                DL_UART_Main_transmitData(${uId}_INST, (uint8_t)(${varExpr} >> 4));`);
+      } else if (cmpOutPins.length === 0 && cmpOutRegs.length === 0) {
+        cLines.push(`                __NOP();`);
+      }
+      cLines.push(`            }`);
+      if (cmpOutPins.length > 0 || cmpOutRegs.length > 0) {
+        cLines.push(`            else {`);
+        for (const p of cmpOutPins) {
+          const pid = sanitizeCIdent(p.label).toUpperCase();
+          cLines.push(`                DL_GPIO_clearPins(${pid}_PORT, ${pid}_PIN);`);
+        }
+        for (const r of cmpOutRegs) {
+          cLines.push(`                g_${sanitizeCIdent(r.label)} = 0U;`);
+        }
+        cLines.push(`            }`);
+      }
+    };
+
+    const emitDataSinks = (targets: SchematicNode[], varExpr: string) => {
+      for (const tgt of targets) {
+        if (tgt.type === 'dac12') {
+          const dId = sanitizeCIdent(tgt.label).toUpperCase();
+          cLines.push(`            DL_DAC12_output12(${dId}_INST, (uint32_t)(${varExpr} & 0x0FFF));`);
+        } else if (tgt.type === 'stat_reg') {
+          cLines.push(`            g_${sanitizeCIdent(tgt.label)} = (uint32_t)${varExpr};`);
+        } else if (tgt.type === 'uart') {
+          const uId = sanitizeCIdent(tgt.label).toUpperCase();
+          cLines.push(`            DL_UART_Main_transmitData(${uId}_INST, (uint8_t)(${varExpr} >> 4));`);
+        } else if (tgt.type === 'pwm_timer' && !taskNodes.some((t) => String(t.params.taskCode || '').includes(sanitizeCIdent(tgt.label).toUpperCase()))) {
+          const pId = sanitizeCIdent(tgt.label).toUpperCase();
+          const pApi = String(tgt.params.instance || 'TIMA0').toUpperCase().startsWith('TIMG') ? 'DL_TimerG' : 'DL_TimerA';
+          const ccEnum = tgt.params.ccChannel === 'CC1' ? 'DL_TIMER_CC_1_INDEX' : 'DL_TIMER_CC_0_INDEX';
+          cLines.push(`            DL_Timer${pApi.endsWith('G') ? 'G' : 'A'}_setCaptureCompareValue(${pId}_INST, ((uint32_t)${varExpr} * ${pId}_PERIOD_COUNTS) / 4095U, ${ccEnum});`);
+        }
+      }
+    };
 
     cLines.push(`void ${inst}_IRQHandler(void) {`);
     cLines.push(`    switch (DL_ADC12_getPendingInterrupt(${adcId}_INST)) {`);
@@ -1258,38 +1338,19 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
     if (connectedFilters.length > 0) {
       const f = connectedFilters[0];
       const fId = sanitizeCIdent(f.label);
+      const fltTargets = getConnectedTargets(graph, f.id, 'out');
       cLines.push(`            int32_t filtered = ${fId}_apply(&g_${fId}, (int32_t)raw_val);`);
+      emitDataSinks(fltTargets, 'filtered');
       if (connectedCompares.length > 0) {
-        const cmp = connectedCompares[0];
-        const op = String(cmp.params.operator || '>');
-        const thresh = Number(cmp.params.threshold ?? 2048);
-        const connectedIsrs = getConnectedTargets(graph, cmp.id, 'isr').filter((n) => n.type === 'isr_event');
-        cLines.push(`            if (filtered ${op} ${thresh}) {`);
-        if (connectedIsrs.length > 0) {
-          for (const isr of connectedIsrs) {
-            const code = String(isr.params.handlerCode || '').trim();
-            cLines.push(`                /* ${isr.label} */`);
-            if (code) cLines.push(`                ${code}`);
-          }
-        } else if (uartNodes.length > 0) {
-          const uId = sanitizeCIdent(uartNodes[0].label).toUpperCase();
-          cLines.push(`                DL_UART_Main_transmitData(${uId}_INST, (uint8_t)(filtered >> 4));`);
-        } else {
-          cLines.push(`                __NOP();`);
-        }
-        cLines.push(`            }`);
-      } else {
-        cLines.push(`            (void)filtered;`);
+        emitCompareBlock(connectedCompares[0], 'filtered');
       }
     } else if (connectedCompares.length > 0) {
-      const cmp = connectedCompares[0];
-      const op = String(cmp.params.operator || '>');
-      const thresh = Number(cmp.params.threshold ?? 2048);
-      cLines.push(`            if (raw_val ${op} ${thresh}) {`);
-      cLines.push(`                __NOP();`);
-      cLines.push(`            }`);
+      emitCompareBlock(connectedCompares[0], 'raw_val');
     } else {
-      cLines.push(`            (void)raw_val;`);
+      emitDataSinks(dataTargets, 'raw_val');
+      if (dataTargets.every((t) => !['dac12', 'stat_reg', 'uart', 'pwm_timer'].includes(t.type))) {
+        cLines.push(`            (void)raw_val;`);
+      }
     }
     const eocIsrs = getConnectedTargets(graph, adc.id, 'eoc').filter((n) => n.type === 'isr_event');
     for (const isr of eocIsrs) {
@@ -1473,6 +1534,66 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
   }
 
   // ---------------- main.c ----------------
+  const buildBoolExpr = (node: SchematicNode, visited = new Set<string>()): string | null => {
+    if (visited.has(node.id)) return null;
+    visited.add(node.id);
+    if (node.type === 'pin_digital_in') {
+      const pid = sanitizeCIdent(node.label).toUpperCase();
+      return `(DL_GPIO_readPins(${pid}_PORT, ${pid}_PIN) != 0U)`;
+    }
+    if (node.type === 'ctrl_reg') {
+      return `(g_${sanitizeCIdent(node.label)} != 0U)`;
+    }
+    if (node.type === 'comp') {
+      const cid = sanitizeCIdent(node.label).toUpperCase();
+      return `DL_COMP_getComparatorOutput(${cid}_INST)`;
+    }
+    if (node.type === 'logic_not') {
+      const src = getConnectedSources(graph, node.id, 'in')[0];
+      const inner = src ? buildBoolExpr(src, visited) : null;
+      return inner ? `${sanitizeCIdent(node.label)}_eval(${inner})` : null;
+    }
+    if (node.type === 'logic_and' || node.type === 'logic_or') {
+      const aSrc = getConnectedSources(graph, node.id, 'a')[0];
+      const bSrc = getConnectedSources(graph, node.id, 'b')[0];
+      const aExpr = aSrc ? buildBoolExpr(aSrc, new Set(visited)) : 'false';
+      const bExpr = bSrc ? buildBoolExpr(bSrc, new Set(visited)) : 'false';
+      return `${sanitizeCIdent(node.label)}_eval(${aExpr || 'false'}, ${bExpr || 'false'})`;
+    }
+    return null;
+  };
+
+  // Detect pins/regs already explicitly written by custom_c or isr_event/task blocks to prevent duplicate conflicting writes
+  const userCodeCorpus = [
+    ...customCNodes.map((n) => String(n.params.code || '')),
+    ...isrNodes.map((n) => String(n.params.handlerCode || '')),
+    ...taskNodes.map((n) => String(n.params.taskCode || '')),
+  ].join('\n');
+
+  const wireLoopLines: string[] = [];
+  for (const outPin of pinNodes.filter((n) => n.type === 'pin_digital_out')) {
+    const pid = sanitizeCIdent(outPin.label).toUpperCase();
+    if (userCodeCorpus.includes(`${pid}_PIN`)) continue;
+    const src = getConnectedSources(graph, outPin.id, 'in')[0];
+    if (!src) continue;
+    const expr = buildBoolExpr(src);
+    if (expr) {
+      wireLoopLines.push(`        /* Wire: ${src.label} -> ${outPin.label} */`);
+      wireLoopLines.push(`        if (${expr}) { DL_GPIO_setPins(${pid}_PORT, ${pid}_PIN); } else { DL_GPIO_clearPins(${pid}_PORT, ${pid}_PIN); }`);
+    }
+  }
+  for (const sreg of statRegNodes) {
+    const sid = sanitizeCIdent(sreg.label);
+    if (userCodeCorpus.includes(`g_${sid}`)) continue;
+    const src = getConnectedSources(graph, sreg.id, 'in')[0];
+    if (!src) continue;
+    const expr = buildBoolExpr(src);
+    if (expr) {
+      wireLoopLines.push(`        /* Wire: ${src.label} -> ${sreg.label} */`);
+      wireLoopLines.push(`        g_${sid} = (${expr}) ? 1U : 0U;`);
+    }
+  }
+
   const mainLines: string[] = [
     `#include "ti_msp_dl_config.h"`,
     ``,
@@ -1480,11 +1601,18 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
     `    SYSCFG_DL_init();`,
     ``,
   ];
-  if (adcNodes.length > 0) {
-    const adcId = sanitizeCIdent(adcNodes[0].label).toUpperCase();
-    mainLines.push(`    DL_ADC12_startConversion(${adcId}_INST);`);
+  // Only software-start ADCs that are NOT triggered by a TimerG hardware event
+  for (const adc of adcNodes) {
+    const isHwTrig = getConnectedSources(graph, adc.id, 'soc').some((s) => s.type === 'timer_g');
+    if (!isHwTrig) {
+      const adcId = sanitizeCIdent(adc.label).toUpperCase();
+      mainLines.push(`    DL_ADC12_startConversion(${adcId}_INST);`);
+    }
   }
   mainLines.push(``, `    while (1) {`);
+  for (const line of wireLoopLines) {
+    mainLines.push(line);
+  }
   for (const t of taskNodes) {
     const tid = sanitizeCIdent(t.label);
     mainLines.push(`        if (g_${tid}_due) {`);
@@ -1502,7 +1630,7 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
     mainLines.push(`            (void)in;`);
     mainLines.push(`        }`);
   }
-  if (taskNodes.length === 0 && customCNodes.length === 0) {
+  if (wireLoopLines.length === 0 && taskNodes.length === 0 && customCNodes.length === 0) {
     mainLines.push(`        __WFI();`);
   }
   mainLines.push(`    }`, `}`);
@@ -1526,14 +1654,21 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
     sysLines.push(`const GPIO = scripting.addModule("/ti/driverlib/GPIO", {}, false);`);
     pinNodes.forEach((p, idx) => {
       const pin = String(p.pin || p.params.pin || 'PA0').toUpperCase();
+      const sig = String(p.signal || p.params.signal || '').toUpperCase();
       const dioNum = getPinMuxInfo(pin)?.dioNum ?? 0;
+      const isInputPin =
+        p.type === 'pin_analog_in' ||
+        p.type === 'pin_digital_in' ||
+        p.type === 'pin_uart_rx' ||
+        p.type === 'pin_mcan_rx' ||
+        (p.type === 'pin_spi' && sig.includes('POCI'));
       sysLines.push(`const GPIO${idx + 1} = GPIO.addInstance();`);
       sysLines.push(`GPIO${idx + 1}.$name = "${sanitizeCIdent(p.label)}";`);
       sysLines.push(`GPIO${idx + 1}.associatedPins.create(1);`);
       sysLines.push(`GPIO${idx + 1}.associatedPins[0].$name = "PIN_0";`);
       sysLines.push(`GPIO${idx + 1}.associatedPins[0].assignedPort = "PORTA";`);
       sysLines.push(`GPIO${idx + 1}.associatedPins[0].assignedPin = "${dioNum}";`);
-      sysLines.push(`GPIO${idx + 1}.associatedPins[0].direction = "${p.type.includes('in') ? 'INPUT' : 'OUTPUT'}";`);
+      sysLines.push(`GPIO${idx + 1}.associatedPins[0].direction = "${isInputPin ? 'INPUT' : 'OUTPUT'}";`);
       if (p.type === 'pin_digital_in' && p.params.pull && p.params.pull !== 'NONE') {
         sysLines.push(`GPIO${idx + 1}.associatedPins[0].internalResistor = "${p.params.pull}";`);
       }
