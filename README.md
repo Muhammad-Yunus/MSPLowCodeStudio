@@ -84,6 +84,8 @@ msp-low-code-studio/
 ├── data/                           # Local SQLite database (runtime)
 ├── workspace/                      # Generated on-disk CCS project folders (runtime)
 ├── server.ts                       # Express REST API, WebSocket server & Vite middleware
+├── install.sh                      # Linux installer & strict CCS >= 21.0.0 verifier
+├── install.ps1                     # Windows PowerShell installer & strict CCS >= 21.0.0 verifier
 ├── vite.config.ts                  # Vite configuration
 ├── tsconfig.json                   # TypeScript configuration
 └── package.json                    # Scripts & dependencies
@@ -174,47 +176,105 @@ flowchart LR
 
 ---
 
-## How to Build
+## How to Build & Install
 
-### Prerequisites
+### Required & Optional Toolchain Dependencies
 
-- **Node.js** 20+ (22 LTS recommended) & `npm`
-- **For real firmware builds & flashing (local machine):**
-  - Texas Instruments **Code Composer Studio 21.0.0** (`tiarmclang`, `tiarmobjcopy`)
-  - **MSPM0 SDK** (DriverLib headers, startup file, linker script, `driverlib.a`)
-  - **TI SysConfig** (`sysconfig_cli`)
-  - Debug probe CLI (`JLinkExe`, `openocd`, or `DSLite`)
+| Dependency | Requirement | Verification | Purpose |
+| :--- | :--- | :--- | :--- |
+| **Node.js & npm** | `>= 20.x` (22 LTS recommended) | Required | Runs the local Express backend, Vite frontend, and build tooling |
+| **Code Composer Studio (CCS)** | `>= 21.0.0` | Required (exact path) | Host toolchain suite; version is verified strictly from CCS metadata |
+| **TI Arm Clang (`tiarmclang` / `tiarmobjcopy`)** | Bundled inside CCS (`tools/compiler/ti-cgt-armllvm*/bin/`) | Required (CCS-owned only) | Compiles MSPM0 DriverLib C firmware and generates `.hex` images |
+| **TI SysConfig (`sysconfig_cli`)** | Bundled inside CCS (`utils/sysconfig_*/`) | Verified inside CCS | Pinmux constraint validation and `.syscfg` checks |
+| **TI DSLite (`DSLite`)** | Bundled inside CCS (`ccs_base/DebugServer/bin/`) | Verified inside CCS | TI XDS110 debug probe flashing |
+| **TI MSPM0 SDK** | Latest (`driverlib.h`, startup & linker script) | Checked & configurable | MSPM0G3507 DriverLib headers, `startup_mspm0g3507_ticlang.c`, `mspm0g3507.cmd` |
+| **SEGGER J-Link / OpenOCD** | `JLinkExe` / `JLink.exe` or `openocd` | Optional | Alternative SWD hardware flashing probes |
 
-### 1. Install Dependencies
+> **Strict Toolchain Isolation:** Both installer scripts only accept `tiarmclang`, `tiarmobjcopy`, `sysconfig_cli`, and `DSLite` located **inside your verified CCS >= 21.0.0 directory**. Unrelated binaries found elsewhere on system `PATH` are ignored.
+
+---
+
+### Option A: Clean Automated Install (Recommended)
+
+Both scripts run the same 6-step setup and verification pipeline:
+1. Verify host OS, **Node.js >= 20**, and **npm**.
+2. Scan standard TI directories for **CCS >= 21.0.0** and confirm its bundled internal tools (`tiarmclang`, `tiarmobjcopy`, `sysconfig_cli`, `DSLite`).
+3. If CCS >= 21.0.0 is not found, interactively prompt you to **(1)** enter a custom CCS path, **(2)** open the [official TI CCS download page](https://www.ti.com/tool/CCSTUDIO) (or run a downloaded official TI installer), or **(3)** abort cleanly.
+4. Detect and verify **TI MSPM0 SDK** (`source/ti/driverlib/driverlib.h`, startup file, and linker script) and optional probes (**J-Link** / **OpenOCD**).
+5. Create `.env` from `.env.example` (if missing), install npm dependencies (`npm ci` / `npm install`), run type-checking (`npm run lint`) and production build (`npm run build`), and persist exact verified paths into SQLite (`data/msp_low_code_studio.db`).
+6. Print a verification summary and write the full timestamped trace log to **`logs/install-<os>-<timestamp>.log`**.
+
+#### Linux (`install.sh`)
+
+```bash
+chmod +x install.sh
+./install.sh
+```
+
+Examples:
+```bash
+# Custom CCS and MSPM0 SDK paths
+./install.sh --ccs-path /opt/ti/ccs2100 --sdk-path /opt/ti/mspm0_sdk_2_03_00_07
+
+# Non-interactive check without building the app
+./install.sh --non-interactive --skip-build --ccs-path ~/ti/ccs2100
+```
+
+| Flag | Description |
+| :--- | :--- |
+| `--ccs-path <dir>` | Explicit Code Composer Studio root directory (must be `>= 21.0.0`) |
+| `--sdk-path <dir>` | Explicit TI MSPM0 SDK root directory |
+| `--skip-build` | Skip `npm run lint` and `npm run build` |
+| `--non-interactive` | Exit with an error instead of prompting when CCS is missing |
+| `--log-file <file>` | Custom trace log output path (default: `logs/install-linux-<ts>.log`) |
+| `--no-color` | Disable ANSI colors in terminal output |
+| `-h`, `--help` | Show CLI usage help |
+
+#### Windows PowerShell (`install.ps1`)
+
+```powershell
+.\install.ps1
+```
+
+Examples:
+```powershell
+# Custom CCS and MSPM0 SDK paths
+.\install.ps1 -CcsPath "C:\ti\ccs2100" -SdkPath "C:\ti\mspm0_sdk_2_03_00_07"
+
+# Non-interactive check without building the app
+.\install.ps1 -NonInteractive -SkipBuild -CcsPath "C:\ti\ccs2100"
+```
+
+| Parameter | Description |
+| :--- | :--- |
+| `-CcsPath <dir>` | Explicit Code Composer Studio root directory (must be `>= 21.0.0`) |
+| `-SdkPath <dir>` | Explicit TI MSPM0 SDK root directory |
+| `-SkipBuild` | Skip `npm run lint` and `npm run build` |
+| `-NonInteractive` | Exit with an error instead of prompting when CCS is missing |
+| `-LogFile <file>` | Custom trace log output path (default: `logs\install-windows-<ts>.log`) |
+
+> **Trace Logs & Troubleshooting:** If any step fails, open the matching timestamped log file in `logs/install-*.log` (automatically ignored by Git) to see the exact failing step, command, and exit code.
+
+---
+
+### Option B: Manual Setup
+
+If you prefer setting up the app manually without running the installer scripts:
 
 ```bash
 npm install
+cp .env.example .env    # No secrets required for local embedded IDE usage
+npm run lint            # TypeScript check (tsc --noEmit)
+npm run build           # Builds frontend to dist/ and backend to dist-server/server.mjs
 ```
 
-### 2. Configure Environment
-
-Copy the example environment file (no secrets required for local embedded IDE usage):
-
-```bash
-cp .env.example .env
-```
-
-### 3. Run in Development Mode
+Run in development mode (`http://localhost:3000`):
 
 ```bash
 npm run dev
 ```
 
-Open `http://localhost:3000`. The Express server mounts Vite middleware automatically in dev mode.
-
-### 4. Type-Check & Production Build
-
-```bash
-npm run lint     # TypeScript check (tsc --noEmit)
-npm run build    # Builds frontend to dist/ and bundles backend to dist-server/server.mjs
-```
-
-To clean build artifacts:
+Clean build artifacts:
 
 ```bash
 npm run clean
