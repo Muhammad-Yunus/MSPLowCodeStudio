@@ -1,4 +1,4 @@
-import { getComponentDef, GRID_SIZE, snapToGrid } from '../../shared/catalog.ts';
+import { getNodeGeometry, GRID_SIZE, snapToGrid } from '../../shared/catalog.ts';
 import type { PortDef, SchematicEdge, SchematicNode } from '../../shared/types.ts';
 
 export interface GridPoint {
@@ -42,9 +42,9 @@ function oppositeDir(dir: number): number {
 }
 
 function nodeToBox(node: SchematicNode): Box {
-  const def = getComponentDef(node.type);
-  const w = snapToGrid(def?.width ?? 144);
-  const h = snapToGrid(def?.height ?? 80);
+  const geom = getNodeGeometry(node);
+  const w = snapToGrid(geom.width);
+  const h = snapToGrid(geom.height);
   const x1 = snapToGrid(node.x);
   const y1 = snapToGrid(node.y);
   return { id: node.id, x1, y1, x2: x1 + w, y2: y1 + h };
@@ -570,9 +570,9 @@ function routeOrthogonalAStar(
 }
 
 export function getNodePortAnchor(node: SchematicNode, port: PortDef): GridPoint {
-  const def = getComponentDef(node.type);
-  const w = snapToGrid(def?.width ?? 144);
-  const h = snapToGrid(def?.height ?? 80);
+  const geom = getNodeGeometry(node);
+  const w = snapToGrid(geom.width);
+  const h = snapToGrid(geom.height);
   const nx = snapToGrid(node.x);
   const ny = snapToGrid(node.y);
   if (port.side === 'top') {
@@ -616,10 +616,8 @@ export function routeSchematicEdges(
     const srcNode = nodeMap.get(edge.sourceNodeId);
     const dstNode = nodeMap.get(edge.targetNodeId);
     if (!srcNode || !dstNode) return;
-    const srcDef = getComponentDef(srcNode.type);
-    const dstDef = getComponentDef(dstNode.type);
-    const srcPort = srcDef?.ports.find((p) => p.id === edge.sourcePortId);
-    const dstPort = dstDef?.ports.find((p) => p.id === edge.targetPortId);
+    const srcPort = getNodeGeometry(srcNode).ports.find((p) => p.id === edge.sourcePortId);
+    const dstPort = getNodeGeometry(dstNode).ports.find((p) => p.id === edge.targetPortId);
     if (!srcPort || !dstPort) return;
     const p1 = getNodePortAnchor(srcNode, srcPort);
     const p2 = getNodePortAnchor(dstNode, dstPort);

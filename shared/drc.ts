@@ -1,4 +1,5 @@
-import { getComponentDef } from './catalog.ts';
+import { getNodeGeometry } from './catalog.ts';
+import { checkCSyntax, parseCustomCPorts } from './cSyntaxCheck.ts';
 import { getPinMuxInfo, resolvePinSignalMacro } from './pinmux.ts';
 import type {
   PortDef,
@@ -471,10 +472,8 @@ export function runSchematicDRC(graph: SchematicGraph): DrcReport {
       pushErr('DRC_DANGLING_WIRE', `Dangling wire ${edge.id}: endpoint block no longer exists.`, { edgeId: edge.id });
       continue;
     }
-    const srcDef = getComponentDef(srcNode.type);
-    const dstDef = getComponentDef(dstNode.type);
-    const srcPort = srcDef?.ports.find((p) => p.id === edge.sourcePortId);
-    const dstPort = dstDef?.ports.find((p) => p.id === edge.targetPortId);
+    const srcPort = getNodeGeometry(srcNode).ports.find((p) => p.id === edge.sourcePortId);
+    const dstPort = getNodeGeometry(dstNode).ports.find((p) => p.id === edge.targetPortId);
     if (!srcPort || !dstPort) {
       pushErr(
         'DRC_MISSING_PORT',
@@ -883,6 +882,51 @@ export function runSchematicDRC(graph: SchematicGraph): DrcReport {
         `Duplicate C identifier '${ident}': rename one of ${nodes.map((n) => n.label).join(', ')}.`,
         { nodeId: nodes[0].id }
       );
+    }
+  }
+
+  // Validate C syntax for custom_c, rtos_task, and isr_event blocks
+  for (const node of graph.nodes) {
+    if (node.type === 'custom_c') {
+      const { inputs, outputs } = parseCustomCPorts(node.params);
+      const hasExplicitIo = typeof node.params.inputsJson === 'string' || typeof node.params.outputsJson === 'string';
+      const diags = checkCSyntax(String(node.params.code || ''), inputs, outputs);
+      for (const d of diags) {
+        if (d.severity === 'error') {
+          errorNodeIds.add(node.id);
+          pushErr('DRC_CUSTOM_C_SYNTAX', `${node.label} (line ${d.line}): ${d.message}`, {
+            nodeId: node.id,
+            line: d.line,
+            source: 'compiler',
+          });
+        } else if (d.severity === 'warning' && hasExplicitIo) {
+          warningNodeIds.add(node.id);
+          pushWarn('DRC_CUSTOM_C_WARN', `${node.label} (line ${d.line}): ${d.message}`, {
+            nodeId: node.id,
+            line: d.line,
+            source: 'compiler',
+          });
+        }
+      }
+    } else if (node.type === 'rtos_task' || node.type === 'isr_event') {
+      const bodyKey = node.type === 'rtos_task' ? 'taskCode' : 'handlerCode';
+      const code = String(node.params[bodyKey] || '');
+      if (!code.trim()) continue;
+      const diags = checkCSyntax(code, [], []);
+      for (const d of diags) {
+        if (d.severity === 'error') {
+          errorNodeIds.add(node.id);
+          pushErr(
+            node.type === 'rtos_task' ? 'DRC_TASK_C_SYNTAX' : 'DRC_ISR_C_SYNTAX',
+            `${node.label} (line ${d.line}): ${d.message}`,
+            {
+              nodeId: node.id,
+              line: d.line,
+              source: 'compiler',
+            }
+          );
+        }
+      }
     }
   }
 

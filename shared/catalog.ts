@@ -2,9 +2,12 @@ import type {
   BoardPinDef,
   ComponentCategoryId,
   ComponentDef,
+  PortDef,
   SchematicGraph,
+  SchematicNode,
   SignalDomain,
 } from './types.ts';
+import { getTypeShortLabel, parseCustomCPorts } from './cSyntaxCheck.ts';
 
 /** Single source of truth for schematic dot-grid spacing (pixels). */
 export const GRID_SIZE = 16;
@@ -959,8 +962,8 @@ export const COMPONENT_CATALOG: ComponentDef[] = [
     name: 'Custom C Code Block',
     shortName: 'Custom C',
     category: 'code_control',
-    description: 'User-editable C snippet integrated directly into the deterministic main loop.',
-    width: 144,
+    description: 'Typed C/C++ function block with configurable inputs, outputs (scalar or array), live syntax checks, and 1:1 codegen.',
+    width: 160,
     height: 96,
     theme: 'purple',
     symbol: 'custom_c',
@@ -968,13 +971,65 @@ export const COMPONENT_CATALOG: ComponentDef[] = [
       { id: 'in', label: 'in', direction: 'in', domain: 'digital', side: 'left', yOffset: 64 },
       { id: 'out', label: 'out', direction: 'out', domain: 'digital', side: 'right', yOffset: 64 },
     ],
-    defaultParams: { code: 'uint32_t out = in;\n(void)out;' },
-    paramSchema: [{ key: 'code', label: 'C Implementation', type: 'code' }],
+    defaultParams: {
+      code: '*out = in;',
+      inputsJson: JSON.stringify([{ id: 'in', name: 'in', type: 'uint32_t' }]),
+      outputsJson: JSON.stringify([{ id: 'out', name: 'out', type: 'uint32_t' }]),
+    },
+    paramSchema: [{ key: 'code', label: 'C/C++ Implementation', type: 'code' }],
   },
 ];
 
 export function getComponentDef(type: string): ComponentDef | undefined {
   return COMPONENT_CATALOG.find((c) => c.type === type);
+}
+
+/**
+ * Single source of truth for a node's rendered width, height, and ports.
+ * For `custom_c` function blocks, ports & height dynamically grow on the 16px grid
+ * to match the configured typed inputs and outputs.
+ */
+export function getNodeGeometry(node: SchematicNode): { width: number; height: number; ports: PortDef[] } {
+  const def = getComponentDef(node.type);
+  if (!def) return { width: 144, height: 80, ports: [] };
+  if (node.type !== 'custom_c') {
+    return { width: def.width, height: def.height, ports: def.ports };
+  }
+
+  const { inputs, outputs } = parseCustomCPorts(node.params);
+  const startY = 64;
+  const rowCount = Math.max(inputs.length, outputs.length, 1);
+  const height = snapToGrid(Math.max(96, startY + (rowCount - 1) * GRID_SIZE + 32));
+
+  const maxInLen = inputs.reduce((m, p) => Math.max(m, (p.name || p.id).length), 0);
+  const maxOutLen = outputs.reduce((m, p) => Math.max(m, (p.name || p.id).length), 0);
+  const rawW = Math.max(160, (maxInLen + maxOutLen) * 6.5 + 48);
+  const width = Math.max(160, Math.ceil(rawW / GRID_SIZE) * GRID_SIZE);
+
+  const ports: PortDef[] = [];
+  inputs.forEach((inp, idx) => {
+    const shortType = getTypeShortLabel(inp.type, inp.arrayLen, inp.customType);
+    ports.push({
+      id: inp.id,
+      label: `${inp.name || inp.id} (${shortType})`,
+      direction: 'in',
+      domain: 'digital',
+      side: 'left',
+      yOffset: startY + idx * GRID_SIZE,
+    });
+  });
+  outputs.forEach((out, idx) => {
+    const shortType = getTypeShortLabel(out.type, out.arrayLen, out.customType);
+    ports.push({
+      id: out.id,
+      label: `${out.name || out.id} (${shortType})`,
+      direction: 'out',
+      domain: 'digital',
+      side: 'right',
+      yOffset: startY + idx * GRID_SIZE,
+    });
+  });
+  return { width, height, ports };
 }
 
 /**

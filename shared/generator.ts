@@ -1,4 +1,12 @@
 import { getComponentDef } from './catalog.ts';
+import {
+  buildCustomCFunctionSignature,
+  extractAvailableInterfaceTypes,
+  getTypeDefaultInit,
+  parseCustomCPorts,
+  resolveCustomPortCType,
+  sanitizeCFuncName,
+} from './cSyntaxCheck.ts';
 import { runSchematicDRC } from './drc.ts';
 import { getPinMuxInfo, resolvePinSignalMacro } from './pinmux.ts';
 import type {
@@ -1594,9 +1602,186 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
     }
   }
 
+  const customCFuncDecls: string[] = [];
+  const customCOutputExprs = new Map<string, string>();
+  const customCCallLines: string[] = [];
+
+  for (const custom of customCNodes) {
+    const fnId = sanitizeCFuncName(custom.label);
+    const { inputs, outputs } = parseCustomCPorts(custom.params);
+    const sig = buildCustomCFunctionSignature(custom.label, inputs, outputs);
+    const body = String(custom.params.code || '').replace(/\r\n/g, '\n');
+
+    customCFuncDecls.push(`/* Function Block: ${custom.label} */`);
+    customCFuncDecls.push(`${sig} {`);
+    for (const inp of inputs) {
+      if (!new RegExp(`\\b${inp.name}\\b`).test(body)) {
+        customCFuncDecls.push(`    (void)${inp.name};`);
+      }
+    }
+    for (const out of outputs) {
+      if (!new RegExp(`\\b${out.name}\\b`).test(body)) {
+        customCFuncDecls.push(`    (void)${out.name};`);
+      }
+    }
+    for (const line of body.split('\n')) {
+      customCFuncDecls.push(`    ${line}`);
+    }
+    customCFuncDecls.push(`}`);
+    customCFuncDecls.push(``);
+
+    for (const out of outputs) {
+      customCOutputExprs.set(`${custom.id}:${out.id}`, `${fnId}_${sanitizeCFuncName(out.name)}`);
+    }
+
+    const { canvasTypes } = extractAvailableInterfaceTypes(graph, custom);
+    const findDefaultCanvasExpr = (customType?: string): string | undefined => {
+      if (!customType) return undefined;
+      const norm = customType.replace(/\s+/g, '');
+      return canvasTypes.find((t) => (t.customType || '').replace(/\s+/g, '') === norm)?.defaultExpr;
+    };
+
+    customCCallLines.push(`        /* Function Block Call: ${custom.label} */`);
+    customCCallLines.push(`        {`);
+    const callArgs: string[] = [];
+    for (const inp of inputs) {
+      const inVar = `${fnId}_in_${sanitizeCFuncName(inp.name)}`;
+      const srcEdge = graph.edges.find((e) => e.targetNodeId === custom.id && e.targetPortId === inp.id);
+      const srcNode = srcEdge ? graph.nodes.find((n) => n.id === srcEdge.sourceNodeId) : undefined;
+      const inpInfo = resolveCustomPortCType(inp);
+      const prevCustomExpr =
+        srcNode && srcEdge ? customCOutputExprs.get(`${srcNode.id}:${srcEdge.sourcePortId}`) : undefined;
+
+      if (inpInfo.isString) {
+        if (inp.arrayLen && inp.arrayLen > 1) {
+          customCCallLines.push(`            char ${inVar}[${inpInfo.bufLen}] = {0};`);
+        } else {
+          const initExpr = prevCustomExpr || '""';
+          customCCallLines.push(`            const char *${inVar} = ${initExpr};`);
+        }
+        callArgs.push(inVar);
+      } else if (inpInfo.isVoidPtr) {
+        if (inp.arrayLen && inp.arrayLen > 1) {
+          customCCallLines.push(`            const void *${inVar}[${inpInfo.bufLen}] = {0};`);
+        } else {
+          const initExpr = prevCustomExpr || 'NULL';
+          customCCallLines.push(`            const void *${inVar} = ${initExpr};`);
+        }
+        callArgs.push(inVar);
+      } else if (inpInfo.isCustom) {
+        if (inp.arrayLen && inp.arrayLen > 1) {
+          const ptrBase = inpInfo.isPointer ? inpInfo.baseType : `${inpInfo.baseType}`;
+          customCCallLines.push(`            ${ptrBase} ${inVar}[${inpInfo.bufLen}] = {0};`);
+          callArgs.push(inVar);
+        } else if (inpInfo.isPointer) {
+          const initExpr = prevCustomExpr || findDefaultCanvasExpr(inp.customType) || 'NULL';
+          customCCallLines.push(`            ${inpInfo.baseType} ${inVar} = ${initExpr};`);
+          callArgs.push(inVar);
+        } else {
+          const initExpr = prevCustomExpr ? `&${prevCustomExpr}` : findDefaultCanvasExpr(inp.customType) || 'NULL';
+          customCCallLines.push(`            const ${inpInfo.baseType} *${inVar} = ${initExpr};`);
+          callArgs.push(inVar);
+        }
+      } else if (inp.arrayLen && inp.arrayLen > 1) {
+        customCCallLines.push(`            ${inpInfo.baseType} ${inVar}[${inpInfo.bufLen}] = {0};`);
+        callArgs.push(inVar);
+      } else {
+        let initExpr = getTypeDefaultInit(inp.type, inp.arrayLen, inp.customType);
+        if (srcNode && srcEdge) {
+          if (prevCustomExpr) {
+            initExpr = `(${inpInfo.baseType})(${prevCustomExpr})`;
+          } else if (srcNode.type === 'ctrl_reg' || srcNode.type === 'stat_reg') {
+            initExpr = `(${inpInfo.baseType})g_${sanitizeCIdent(srcNode.label)}`;
+          } else if (srcNode.type === 'pin_digital_in') {
+            const pid = sanitizeCIdent(srcNode.label).toUpperCase();
+            initExpr = `(${inpInfo.baseType})(DL_GPIO_readPins(${pid}_PORT, ${pid}_PIN) != 0U)`;
+          } else if (srcNode.type === 'adc12') {
+            initExpr = `(${inpInfo.baseType})g_${sanitizeCIdent(srcNode.label)}_raw`;
+          } else if (srcNode.type === 'filter_lp') {
+            initExpr = `(${inpInfo.baseType})g_${sanitizeCIdent(srcNode.label)}_out`;
+          } else {
+            const bExpr = buildBoolExpr(srcNode);
+            if (bExpr) initExpr = `(${inpInfo.baseType})(${bExpr})`;
+          }
+        }
+        customCCallLines.push(`            ${inpInfo.baseType} ${inVar} = ${initExpr};`);
+        callArgs.push(inVar);
+      }
+    }
+    for (const out of outputs) {
+      const outVar = `${fnId}_${sanitizeCFuncName(out.name)}`;
+      const outInfo = resolveCustomPortCType(out);
+      if (outInfo.isString) {
+        customCCallLines.push(`            char ${outVar}[${outInfo.bufLen}] = {0};`);
+        callArgs.push(outVar);
+      } else if (outInfo.isVoidPtr) {
+        if (out.arrayLen && out.arrayLen > 1) {
+          customCCallLines.push(`            void *${outVar}[${outInfo.bufLen}] = {0};`);
+          callArgs.push(outVar);
+        } else {
+          customCCallLines.push(`            void *${outVar} = NULL;`);
+          callArgs.push(`&${outVar}`);
+        }
+      } else if (outInfo.isCustom) {
+        if (out.arrayLen && out.arrayLen > 1) {
+          customCCallLines.push(`            ${outInfo.baseType} ${outVar}[${outInfo.bufLen}] = {0};`);
+          callArgs.push(outVar);
+        } else if (outInfo.isPointer) {
+          customCCallLines.push(`            ${outInfo.baseType} ${outVar} = NULL;`);
+          callArgs.push(`&${outVar}`);
+        } else {
+          customCCallLines.push(`            ${outInfo.baseType} ${outVar} = {0};`);
+          callArgs.push(`&${outVar}`);
+        }
+      } else if (out.arrayLen && out.arrayLen > 1) {
+        customCCallLines.push(`            ${outInfo.baseType} ${outVar}[${outInfo.bufLen}] = {0};`);
+        callArgs.push(outVar);
+      } else {
+        customCCallLines.push(`            ${outInfo.baseType} ${outVar} = ${getTypeDefaultInit(out.type, out.arrayLen, out.customType)};`);
+        callArgs.push(`&${outVar}`);
+      }
+    }
+    customCCallLines.push(`            ${fnId}_fn(${callArgs.join(', ')});`);
+    for (const out of outputs) {
+      const outVar = `${fnId}_${sanitizeCFuncName(out.name)}`;
+      const outInfo = resolveCustomPortCType(out);
+      if (outInfo.isString || outInfo.isVoidPtr || outInfo.isCustom || (out.arrayLen && out.arrayLen > 1)) {
+        customCCallLines.push(`            (void)${outVar};`);
+      } else {
+        // Propagate scalar outputs to directly connected stat_reg or pin_digital_out when not already written manually
+        const dstEdges = graph.edges.filter((e) => e.sourceNodeId === custom.id && e.sourcePortId === out.id);
+        let propagated = false;
+        for (const de of dstEdges) {
+          const dst = graph.nodes.find((n) => n.id === de.targetNodeId);
+          if (!dst) continue;
+          if (dst.type === 'stat_reg') {
+            const sid = sanitizeCIdent(dst.label);
+            if (!body.includes(`g_${sid}`)) {
+              customCCallLines.push(`            g_${sid} = (uint32_t)(${outVar});`);
+              propagated = true;
+            }
+          } else if (dst.type === 'pin_digital_out') {
+            const pid = sanitizeCIdent(dst.label).toUpperCase();
+            if (!body.includes(`${pid}_PIN`)) {
+              customCCallLines.push(
+                `            if (${outVar}) { DL_GPIO_setPins(${pid}_PORT, ${pid}_PIN); } else { DL_GPIO_clearPins(${pid}_PORT, ${pid}_PIN); }`
+              );
+              propagated = true;
+            }
+          }
+        }
+        if (!propagated) {
+          customCCallLines.push(`            (void)${outVar};`);
+        }
+      }
+    }
+    customCCallLines.push(`        }`);
+  }
+
   const mainLines: string[] = [
     `#include "ti_msp_dl_config.h"`,
     ``,
+    ...customCFuncDecls,
     `int main(void) {`,
     `    SYSCFG_DL_init();`,
     ``,
@@ -1620,15 +1805,8 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
     mainLines.push(`            ${tid}_run();`);
     mainLines.push(`        }`);
   }
-  for (const custom of customCNodes) {
-    mainLines.push(`        /* Custom Block: ${custom.label} */`);
-    mainLines.push(`        {`);
-    mainLines.push(`            uint32_t in = 0U;`);
-    for (const line of String(custom.params.code || '').split('\n')) {
-      mainLines.push(`            ${line}`);
-    }
-    mainLines.push(`            (void)in;`);
-    mainLines.push(`        }`);
+  for (const line of customCCallLines) {
+    mainLines.push(line);
   }
   if (wireLoopLines.length === 0 && taskNodes.length === 0 && customCNodes.length === 0) {
     mainLines.push(`        __WFI();`);

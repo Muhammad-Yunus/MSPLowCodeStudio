@@ -1,5 +1,7 @@
 import type {
   BuildResponse,
+  CDiagnostic,
+  CustomCPortConfig,
   DetectedToolchain,
   DiskFileEntry,
   FlashResponse,
@@ -75,6 +77,18 @@ export const api = {
     ),
   listSerialPorts: () =>
     requestJson<{ ports: { path: string; label: string }[]; platform: string }>('/api/serial/ports'),
+  checkCSyntax: (payload: {
+    label: string;
+    inputs: CustomCPortConfig[];
+    outputs: CustomCPortConfig[];
+    code: string;
+    signatureOverride?: string;
+    scopeStubs?: string[];
+  }) =>
+    requestJson<{ ok: boolean; compiler: string | null; diagnostics: CDiagnostic[] }>('/api/check-c-syntax', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };
 
 export function connectLogStream(onMessage: (msg: LogMessage) => void, onStatus?: (connected: boolean) => void): () => void {

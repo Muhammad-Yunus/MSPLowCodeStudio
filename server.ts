@@ -12,6 +12,7 @@ import type { LogMessage, SchematicGraph, SettingsRecord } from './shared/types.
 import { db, initDatabase } from './server/db/index.ts';
 import * as schema from './server/db/schema.ts';
 import {
+  checkCSyntaxWithCompiler,
   detectToolchain,
   runCcsBuild,
   runProbeFlash,
@@ -508,6 +509,53 @@ app.post('/api/projects/:id/build', async (req, res) => {
     res.json(result);
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Build execution error' });
+  }
+});
+
+const customCPortSchema = z.object({
+  id: z.string().min(1).max(64),
+  name: z.string().max(64),
+  type: z.enum([
+    'uint32_t',
+    'int32_t',
+    'uint16_t',
+    'int16_t',
+    'uint8_t',
+    'int8_t',
+    'float',
+    'double',
+    'bool',
+    'char',
+    'string',
+    'void_ptr',
+    'custom',
+  ]),
+  customType: z.string().max(100).optional(),
+  arrayLen: z.number().int().min(2).max(256).optional(),
+  refLabel: z.string().max(120).optional(),
+});
+
+const checkCSyntaxSchema = z.object({
+  label: z.string().min(1).max(120),
+  inputs: z.array(customCPortSchema).max(8),
+  outputs: z.array(customCPortSchema).max(8),
+  code: z.string().max(64000),
+  signatureOverride: z.string().min(1).max(400).optional(),
+  scopeStubs: z.array(z.string().max(300)).max(120).optional(),
+});
+
+app.post('/api/check-c-syntax', async (req, res) => {
+  const parsed = checkCSyntaxSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid C syntax check payload' });
+    return;
+  }
+  try {
+    const settings = getSettingsRow();
+    const result = await checkCSyntaxWithCompiler(settings, parsed.data);
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Syntax check failed' });
   }
 });
 

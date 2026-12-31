@@ -1,5 +1,6 @@
 import React from 'react';
-import { DOMAIN_COLORS, getComponentDef, snapToGrid } from '../../shared/catalog.ts';
+import { DOMAIN_COLORS, getComponentDef, getNodeGeometry, snapToGrid } from '../../shared/catalog.ts';
+import { parseCustomCPorts } from '../../shared/cSyntaxCheck.ts';
 import type { BlockTheme, PortDef, SchematicNode } from '../../shared/types.ts';
 
 interface ThemePalette {
@@ -70,9 +71,7 @@ const THEME_MAP: Record<BlockTheme, ThemePalette> = {
 };
 
 export function getPortAnchor(node: SchematicNode, port: PortDef): { x: number; y: number } {
-  const def = getComponentDef(node.type);
-  const w = def?.width ?? 144;
-  const h = def?.height ?? 80;
+  const { width: w, height: h } = getNodeGeometry(node);
   const nx = snapToGrid(node.x);
   const ny = snapToGrid(node.y);
   if (port.side === 'top') {
@@ -230,8 +229,10 @@ export const SchematicBlockSvg: React.FC<SchematicBlockProps> = ({
   if (!def) return null;
 
   const palette = THEME_MAP[def.theme];
-  const w = def.width;
-  const h = def.height;
+  const geom = getNodeGeometry(node);
+  const w = geom.width;
+  const h = geom.height;
+  const ports = geom.ports;
 
   const isMinimalPin = def.theme === 'minimal_pin';
   const isVref = def.theme === 'minimal_vref';
@@ -261,6 +262,10 @@ export const SchematicBlockSvg: React.FC<SchematicBlockProps> = ({
         return String(node.params.instance || 'SPI0');
       case 'timer_g':
         return String(node.params.instance || 'TIMG0');
+      case 'custom_c': {
+        const { inputs, outputs } = parseCustomCPorts(node.params);
+        return `fn(${inputs.length} in → ${outputs.length} out)`;
+      }
       default:
         return def.shortName;
     }
@@ -297,6 +302,8 @@ export const SchematicBlockSvg: React.FC<SchematicBlockProps> = ({
         return `Kp ${node.params.kp ?? 1.2}`;
       case 'delay':
         return `${node.params.delayMs ?? 50} ms`;
+      case 'custom_c':
+        return 'C/C++ Function';
       default:
         return '';
     }
@@ -472,7 +479,7 @@ export const SchematicBlockSvg: React.FC<SchematicBlockProps> = ({
       )}
 
       {/* Explicit Named Hollow Square Ports (dead-center on exact 16px grid dots) */}
-      {def.ports.map((port) => {
+      {ports.map((port) => {
         const px =
           port.side === 'top' || port.side === 'bottom'
             ? snapToGrid(port.xOffset ?? w / 2)
@@ -532,7 +539,7 @@ export const SchematicBlockSvg: React.FC<SchematicBlockProps> = ({
                 fill="#000000"
                 fontFamily="var(--font-mono)"
               >
-                {port.label}
+                {node.type === 'custom_c' ? port.label.replace(/\s*\([^)]*\)$/, '') : port.label}
               </text>
             )}
           </g>

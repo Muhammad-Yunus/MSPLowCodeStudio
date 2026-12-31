@@ -5,6 +5,8 @@ import path from 'node:path';
 import type {
   BuildMetrics,
   BuildResponse,
+  CDiagnostic,
+  CustomCPortConfig,
   DetectedToolchain,
   FlashResponse,
   LogMessage,
@@ -13,6 +15,7 @@ import type {
   ValidatePinsResponse,
 } from '../shared/types.ts';
 import { MCU_INFO } from '../shared/catalog.ts';
+import { buildCustomCFullSource } from '../shared/cSyntaxCheck.ts';
 
 export type LogEmitter = (msg: LogMessage) => void;
 
@@ -750,4 +753,99 @@ export async function runProbeFlash(
     command: `${binary} ${args.join(' ')}`,
     rawOutput: `${res.stdout}\n${res.stderr}`.trim(),
   };
+}
+
+export async function checkCSyntaxWithCompiler(
+  settings: SettingsRecord,
+  payload: {
+    label: string;
+    inputs: CustomCPortConfig[];
+    outputs: CustomCPortConfig[];
+    code: string;
+    signatureOverride?: string;
+    scopeStubs?: string[];
+  }
+): Promise<{ ok: boolean; compiler: string | null; diagnostics: CDiagnostic[] }> {
+  const isWin = os.platform() === 'win32';
+  const tiarmclang = resolveTiarmclangFromSettings(settings);
+  const compiler =
+    tiarmclang ||
+    findExecutableInPath(isWin ? ['clang.exe', 'gcc.exe'] : ['clang', 'gcc']);
+  if (!compiler) {
+    return { ok: true, compiler: null, diagnostics: [] };
+  }
+
+  const { source, bodyStartLine } = buildCustomCFullSource(
+    payload.label,
+    payload.inputs,
+    payload.outputs,
+    payload.code,
+    {
+      signatureOverride: payload.signatureOverride,
+      scopeStubs: payload.scopeStubs,
+    }
+  );
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mlc-ccheck-'));
+  const tmpFile = path.join(tmpDir, 'block.c');
+
+  try {
+    fs.writeFileSync(tmpFile, source, 'utf8');
+    const args = ['-fsyntax-only', '-x', 'c', '-std=c99', '-Wall', '-Wextra'];
+    if (compiler === tiarmclang) {
+      args.unshift('-mcpu=cortex-m0plus', '-march=thumbv6m', '-mthumb');
+    }
+    args.push(tmpFile);
+
+    const output = await new Promise<{ code: number; stderr: string }>((resolve) => {
+      let stderr = '';
+      let child;
+      try {
+        child = spawn(compiler, args, { shell: false, windowsHide: true });
+      } catch (err) {
+        resolve({ code: -1, stderr: err instanceof Error ? err.message : String(err) });
+        return;
+      }
+      child.stderr.on('data', (chunk: Buffer) => {
+        stderr += chunk.toString('utf8');
+      });
+      child.on('error', (err) => {
+        resolve({ code: -1, stderr: err.message });
+      });
+      child.on('close', (code) => {
+        resolve({ code: code ?? -1, stderr });
+      });
+    });
+
+    const diagnostics: CDiagnostic[] = [];
+    const diagRegex = /^.+?:(\d+):(?:(\d+):)?\s*(fatal error|error|warning|note):\s*(.+)$/;
+    for (const rawLine of output.stderr.split(/\r?\n/)) {
+      const m = rawLine.trim().match(diagRegex);
+      if (!m) continue;
+      const absLine = Number(m[1]);
+      const col = m[2] ? Number(m[2]) : undefined;
+      const sevRaw = m[3];
+      const msg = m[4].trim();
+      const bodyLinesCount = Math.max(1, payload.code.replace(/\r\n/g, '\n').split('\n').length);
+      const relLine = Math.max(1, Math.min(bodyLinesCount, absLine - bodyStartLine + 1));
+      diagnostics.push({
+        line: relLine,
+        column: col ? Math.max(1, col - 4) : undefined,
+        severity: sevRaw.includes('error') ? 'error' : sevRaw === 'warning' ? 'warning' : 'info',
+        message: msg,
+        source: 'compiler',
+      });
+    }
+
+    return {
+      ok: output.code === 0 && !diagnostics.some((d) => d.severity === 'error'),
+      compiler: path.basename(compiler),
+      diagnostics,
+    };
+  } finally {
+    try {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    } catch {
+      // ignore temp cleanup errors
+    }
+  }
 }

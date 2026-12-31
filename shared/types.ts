@@ -218,6 +218,50 @@ export interface LogMessage {
   projectId?: string;
 }
 
+export type CustomCType =
+  | 'uint32_t'
+  | 'int32_t'
+  | 'uint16_t'
+  | 'int16_t'
+  | 'uint8_t'
+  | 'int8_t'
+  | 'float'
+  | 'double'
+  | 'bool'
+  | 'char'
+  | 'string'
+  | 'void_ptr'
+  | 'custom';
+
+export interface CustomCPortConfig {
+  id: string;
+  name: string;
+  type: CustomCType;
+  /** For type === 'custom': real C struct, typedef, or pointer type (e.g. "Filter_1_state_t", "UART_Regs*", "MyPacket_t") */
+  customType?: string;
+  /** 1 or undefined = scalar; 2..256 = fixed-size array (for 'string' outputs, default buffer length is 32) */
+  arrayLen?: number;
+  /** Optional display hint when selected from a canvas block's output or global object */
+  refLabel?: string;
+}
+
+export interface CDiagnostic {
+  line: number; // 1-indexed relative to user body
+  column?: number;
+  severity: 'error' | 'warning' | 'info';
+  message: string;
+  source?: 'syntax' | 'semantic' | 'compiler';
+}
+
+export interface ScopeSymbol {
+  symbol: string;
+  insertText?: string;
+  kind: 'param' | 'global' | 'instance' | 'macro' | 'func';
+  type: string;
+  detail: string;
+  declStub?: string;
+}
+
 export interface DetectedToolchain {
   platform: string;
   ccsPath: string;

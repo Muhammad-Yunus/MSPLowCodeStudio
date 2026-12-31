@@ -1,6 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { MousePointer2, GitBranch, Activity, Plus, Minus, Trash2 } from 'lucide-react';
-import { DOMAIN_COLORS, getComponentDef, GRID_SIZE, snapToGrid } from '../../shared/catalog.ts';
+import { MousePointer2, GitBranch, Activity, Plus, Minus, Trash2, Maximize } from 'lucide-react';
+import { DOMAIN_COLORS, getComponentDef, getNodeGeometry, GRID_SIZE, snapToGrid } from '../../shared/catalog.ts';
 import { checkWireCompatibility } from '../../shared/drc.ts';
 import type {
   PortDef,
@@ -219,8 +219,8 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
       return;
     }
     const srcNode = nodeMap.get(wireDraft.sourceNodeId);
-    const srcDef = srcNode ? getComponentDef(srcNode.type) : undefined;
-    const srcPort = srcDef?.ports.find((p) => p.id === wireDraft.sourcePortId);
+    const srcGeom = srcNode ? getNodeGeometry(srcNode) : undefined;
+    const srcPort = srcGeom?.ports.find((p) => p.id === wireDraft.sourcePortId);
     if (!srcNode || !srcPort) {
       setWireDraft(null);
       return;
@@ -277,6 +277,35 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
     onUpdateGraph((prev) => ({ ...prev, viewport: { ...prev.viewport, zoom: clamped } }), false);
   };
 
+  const fitToCanvas = () => {
+    const el = containerRef.current;
+    if (!el || graph.nodes.length === 0) {
+      onUpdateGraph((prev) => ({ ...prev, viewport: { x: 0, y: 0, zoom: 1 } }), false);
+      return;
+    }
+    const pad = 48;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const n of graph.nodes) {
+      const geo = getNodeGeometry(n);
+      minX = Math.min(minX, n.x);
+      minY = Math.min(minY, n.y);
+      maxX = Math.max(maxX, n.x + geo.width);
+      maxY = Math.max(maxY, n.y + geo.height);
+    }
+    const contentW = Math.max(1, maxX - minX);
+    const contentH = Math.max(1, maxY - minY);
+    const viewW = el.clientWidth;
+    const viewH = el.clientHeight;
+    const rawZoom = Math.min((viewW - pad * 2) / contentW, (viewH - pad * 2) / contentH);
+    const zoom = Math.min(2, Math.max(0.4, Number(rawZoom.toFixed(2))));
+    const x = Math.round((viewW - contentW * zoom) / 2 - minX * zoom);
+    const y = Math.round((viewH - contentH * zoom) / 2 - minY * zoom);
+    onUpdateGraph((prev) => ({ ...prev, viewport: { x, y, zoom } }), false);
+  };
+
   const handleDeleteSelected = () => {
     if (selectedNodeId) {
       onUpdateGraph(
@@ -317,11 +346,11 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
     let maxX = -Infinity;
     let maxY = -Infinity;
     for (const n of graph.nodes) {
-      const def = getComponentDef(n.type);
+      const g = getNodeGeometry(n);
       minX = Math.min(minX, n.x);
       minY = Math.min(minY, n.y);
-      maxX = Math.max(maxX, n.x + (def?.width ?? 144));
-      maxY = Math.max(maxY, n.y + (def?.height ?? 96));
+      maxX = Math.max(maxX, n.x + g.width);
+      maxY = Math.max(maxY, n.y + g.height);
     }
     const pad = 48;
     return {
@@ -510,12 +539,12 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
             let portCompatibility: Record<string, 'compatible' | 'incompatible' | 'source'> | undefined;
             if (wireDraft) {
               const srcNode = nodeMap.get(wireDraft.sourceNodeId);
-              const srcDef = srcNode ? getComponentDef(srcNode.type) : undefined;
-              const srcPort = srcDef?.ports.find((p) => p.id === wireDraft.sourcePortId);
-              const dstDef = getComponentDef(node.type);
-              if (srcNode && srcPort && dstDef) {
+              const srcGeom = srcNode ? getNodeGeometry(srcNode) : undefined;
+              const srcPort = srcGeom?.ports.find((p) => p.id === wireDraft.sourcePortId);
+              const dstGeom = getNodeGeometry(node);
+              if (srcNode && srcPort) {
                 portCompatibility = {};
-                for (const p of dstDef.ports) {
+                for (const p of dstGeom.ports) {
                   if (node.id === srcNode.id && p.id === srcPort.id) {
                     portCompatibility[p.id] = 'source';
                   } else {
@@ -550,23 +579,26 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
             type="button"
             onClick={() => setZoom(viewport.zoom + 0.1)}
             aria-label="Zoom in"
-            className="h-7 w-11 flex items-center justify-center border-b border-[#d0d7de] hover:bg-[#f3f5f7] text-[#000000] cursor-pointer"
+            title="Zoom in"
+            className="h-7 w-7 flex items-center justify-center border-b border-[#d0d7de] hover:bg-[#f3f5f7] text-[#000000] cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
-            onClick={() => setZoom(1)}
-            title="Reset zoom to 100%"
-            className="h-7 w-11 flex items-center justify-center border-b border-[#d0d7de] hover:bg-[#f3f5f7] text-[11px] font-medium tabular-nums text-[#000000] cursor-pointer"
+            onClick={fitToCanvas}
+            aria-label="Fit to canvas"
+            title={`Fit to canvas (${Math.round(viewport.zoom * 100)}%)`}
+            className="h-7 w-7 flex items-center justify-center border-b border-[#d0d7de] hover:bg-[#f3f5f7] text-[#000000] cursor-pointer"
           >
-            {Math.round(viewport.zoom * 100)}%
+            <Maximize className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
             onClick={() => setZoom(viewport.zoom - 0.1)}
             aria-label="Zoom out"
-            className="h-7 w-11 flex items-center justify-center hover:bg-[#f3f5f7] text-[#000000] cursor-pointer"
+            title="Zoom out"
+            className="h-7 w-7 flex items-center justify-center hover:bg-[#f3f5f7] text-[#000000] cursor-pointer"
           >
             <Minus className="w-3.5 h-3.5" />
           </button>
@@ -589,13 +621,14 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
                       : def?.theme === 'purple'
                         ? '#ded7f5'
                         : '#d0d7de';
+              const geom = getNodeGeometry(n);
               return (
                 <rect
                   key={n.id}
                   x={n.x}
                   y={n.y}
-                  width={def?.width ?? 128}
-                  height={def?.height ?? 64}
+                  width={geom.width}
+                  height={geom.height}
                   fill={fill}
                   stroke="#57606a"
                   strokeWidth={6}

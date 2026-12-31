@@ -1,10 +1,26 @@
 import React from 'react';
-import { Trash2, AlertTriangle, AlertCircle } from 'lucide-react';
+import { Trash2, AlertTriangle, AlertCircle, Plus } from 'lucide-react';
 import { getComponentDef } from '../../shared/catalog.ts';
+import {
+  CUSTOM_C_TYPES,
+  extractAvailableInterfaceTypes,
+  extractRuntimeScope,
+  parseCustomCPorts,
+  sanitizeCFuncName,
+} from '../../shared/cSyntaxCheck.ts';
 import { getAllPinsForNodeType, getValidSignalsForPinType } from '../../shared/pinmux.ts';
-import type { ProblemEntry, SchematicEdge, SchematicNode } from '../../shared/types.ts';
+import type {
+  CustomCPortConfig,
+  CustomCType,
+  ProblemEntry,
+  SchematicEdge,
+  SchematicGraph,
+  SchematicNode,
+} from '../../shared/types.ts';
+import { CCodeEditor } from './CCodeEditor.tsx';
 
 interface PropertiesPanelProps {
+  graph: SchematicGraph;
   selectedNode: SchematicNode | null;
   selectedEdge: SchematicEdge | null;
   conflictPins: Set<string>;
@@ -16,6 +32,7 @@ interface PropertiesPanelProps {
 }
 
 export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
+  graph,
   selectedNode,
   selectedEdge,
   conflictPins,
@@ -106,6 +123,10 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   );
   const pinOptions = isPinBlock ? getAllPinsForNodeType(node.type) : [];
   const validSignals = isPinBlock && currentPin ? getValidSignalsForPinType(currentPin, node.type) : [];
+  const scopeSymbols =
+    node.type === 'custom_c' || node.type === 'rtos_task' || node.type === 'isr_event'
+      ? extractRuntimeScope(graph, node)
+      : [];
 
   return (
     <div className="p-3 space-y-3 text-[12px] overflow-y-auto h-full">
@@ -164,6 +185,46 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
       {def?.paramSchema.map((field) => {
         const rawVal = field.key === 'pin' ? (node.pin ?? node.params.pin ?? 'PA0') : node.params[field.key];
         const isSmartSignalSelect = isPinBlock && field.key === 'signal' && validSignals.length > 0;
+        if (field.type === 'code' && node.type === 'custom_c') {
+          return null;
+        }
+        if (field.type === 'code' && node.type === 'rtos_task' && field.key === 'taskCode') {
+          const fnId = sanitizeCFuncName(node.label);
+          return (
+            <div key={field.key} className="pt-1 border-t border-[#e8ecf0]">
+              <CCodeEditor
+                mode="task"
+                label={node.label}
+                code={String(rawVal ?? '')}
+                inputs={[]}
+                outputs={[]}
+                signatureOverride={`void ${fnId}_run(void)`}
+                scopeSymbols={scopeSymbols}
+                scopeNote="ti_msp_dl_config.c scope: public globals, instances & helpers only (private locals & main.c functions excluded)."
+                onChange={(nextCode) => onUpdateNodeParam(node.id, field.key, nextCode)}
+              />
+            </div>
+          );
+        }
+        if (field.type === 'code' && node.type === 'isr_event' && field.key === 'handlerCode') {
+          const fnId = sanitizeCFuncName(node.label);
+          return (
+            <div key={field.key} className="pt-1 border-t border-[#e8ecf0]">
+              <CCodeEditor
+                mode="isr"
+                label={node.label}
+                code={String(rawVal ?? '')}
+                inputs={[]}
+                outputs={[]}
+                signatureOverride={`void ${fnId}_IRQ_Hook(void)`}
+                signatureComment="/* inlined in IRQHandler */"
+                scopeSymbols={scopeSymbols}
+                scopeNote="ti_msp_dl_config.c scope: inlined inside peripheral IRQHandler. Public globals & instances only; keep non-blocking."
+                onChange={(nextCode) => onUpdateNodeParam(node.id, field.key, nextCode)}
+              />
+            </div>
+          );
+        }
         return (
           <label key={field.key} className="block space-y-1">
             <span className="text-[11px] font-medium text-[#57606a]">
@@ -278,6 +339,256 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           </label>
         );
       })}
+
+      {/* Specialized Function Block Interface + Highlighted C/C++ Editor for custom_c */}
+      {node.type === 'custom_c' && (() => {
+        const { inputs, outputs } = parseCustomCPorts(node.params);
+        const { canvasTypes, canvasOutputs } = extractAvailableInterfaceTypes(graph, node);
+        const primitiveTypes = CUSTOM_C_TYPES.filter(
+          (t) => t.value !== 'string' && t.value !== 'void_ptr'
+        );
+        const specialTypes = CUSTOM_C_TYPES.filter(
+          (t) => t.value === 'string' || t.value === 'void_ptr'
+        );
+        const saveInputs = (next: CustomCPortConfig[]) => {
+          onUpdateNodeParam(node.id, 'inputsJson', JSON.stringify(next));
+        };
+        const saveOutputs = (next: CustomCPortConfig[]) => {
+          onUpdateNodeParam(node.id, 'outputsJson', JSON.stringify(next));
+        };
+        const addPort = (kind: 'in' | 'out') => {
+          const list = kind === 'in' ? inputs : outputs;
+          if (list.length >= 8) return;
+          const used = new Set(list.map((p) => p.name));
+          let idx = list.length;
+          let candidate = `${kind}${idx}`;
+          while (used.has(candidate)) {
+            idx++;
+            candidate = `${kind}${idx}`;
+          }
+          const nextItem: CustomCPortConfig = {
+            id: `${kind}_${Date.now().toString(36)}_${idx}`,
+            name: candidate,
+            type: 'uint32_t',
+          };
+          if (kind === 'in') saveInputs([...inputs, nextItem]);
+          else saveOutputs([...outputs, nextItem]);
+        };
+        const datalistId = `custom-c-types-${node.id}`;
+        const renderPortList = (kind: 'in' | 'out', list: CustomCPortConfig[]) => (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-medium text-[#57606a]">
+                {kind === 'in' ? `Inputs (${list.length})` : `Outputs (${list.length})`}
+              </span>
+              <button
+                type="button"
+                disabled={list.length >= 8}
+                onClick={() => addPort(kind)}
+                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10.5px] border border-[#d0d7de] bg-white text-[#000000] hover:border-[#CC0000] hover:text-[#CC0000] disabled:opacity-40 cursor-pointer"
+              >
+                <Plus className="w-3 h-3" /> Add
+              </button>
+            </div>
+            {list.length === 0 ? (
+              <div className="text-[10.5px] text-[#8c959f] italic border border-dashed border-[#d0d7de] px-2 py-1">
+                No {kind === 'in' ? 'inputs' : 'outputs'} defined
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                <div className="grid grid-cols-[minmax(0,1fr)_102px_42px_20px] gap-1 text-[9.5px] text-[#8c959f] px-0.5">
+                  <span>Name</span>
+                  <span>Type / Interface</span>
+                  <span className="text-center" title="1 = scalar, 2–256 = array / buffer size">Len</span>
+                  <span />
+                </div>
+                {list.map((port, idx) => {
+                  const update = (patch: Partial<CustomCPortConfig>) => {
+                    const next = list.map((p, i) => (i === idx ? { ...p, ...patch } : p));
+                    if (kind === 'in') saveInputs(next);
+                    else saveOutputs(next);
+                  };
+                  const remove = () => {
+                    const next = list.filter((_, i) => i !== idx);
+                    if (kind === 'in') saveInputs(next);
+                    else saveOutputs(next);
+                  };
+                  const matchedCanvasObj =
+                    port.type === 'custom'
+                      ? canvasTypes.find(
+                          (o) => (o.customType || '').replace(/\s+/g, '') === (port.customType || '').replace(/\s+/g, '')
+                        )
+                      : undefined;
+                  const selectValue =
+                    port.type === 'custom'
+                      ? matchedCanvasObj
+                        ? matchedCanvasObj.key
+                        : '__custom__'
+                      : port.type;
+
+                  const handleSelectChange = (val: string) => {
+                    if (val === '__custom__') {
+                      update({
+                        type: 'custom',
+                        customType: port.customType || canvasTypes[0]?.customType || 'MyStruct_t',
+                        refLabel: undefined,
+                      });
+                      return;
+                    }
+                    const objOpt = canvasTypes.find((o) => o.key === val);
+                    if (objOpt) {
+                      update({
+                        type: objOpt.type,
+                        customType: objOpt.customType,
+                        arrayLen: objOpt.arrayLen,
+                        refLabel: objOpt.refLabel,
+                      });
+                      return;
+                    }
+                    const outOpt = canvasOutputs.find((o) => o.key === val);
+                    if (outOpt) {
+                      update({
+                        type: outOpt.type,
+                        customType: outOpt.customType,
+                        arrayLen: outOpt.arrayLen,
+                        refLabel: outOpt.refLabel,
+                      });
+                      return;
+                    }
+                    update({
+                      type: val as CustomCType,
+                      customType: undefined,
+                      refLabel: undefined,
+                    });
+                  };
+
+                  return (
+                    <div key={port.id} className="space-y-1">
+                      <div className="grid grid-cols-[minmax(0,1fr)_102px_42px_20px] gap-1 items-center">
+                        <input
+                          type="text"
+                          value={port.name}
+                          placeholder={kind === 'in' ? 'in0' : 'out0'}
+                          onChange={(e) => update({ name: e.target.value })}
+                          title="C parameter identifier"
+                          className="min-w-0 px-1.5 py-0.5 text-[11px] font-mono border border-[#d0d7de] bg-white focus:outline-none focus:border-[#CC0000]"
+                        />
+                        <select
+                          value={selectValue}
+                          onChange={(e) => handleSelectChange(e.target.value)}
+                          title="C type, string, object, or canvas block interface"
+                          className="px-1 py-0.5 text-[10.5px] font-mono border border-[#d0d7de] bg-white focus:outline-none focus:border-[#CC0000]"
+                        >
+                          <optgroup label="Primitives">
+                            {primitiveTypes.map((t) => (
+                              <option key={t.value} value={t.value}>
+                                {t.label}
+                              </option>
+                            ))}
+                          </optgroup>
+                          <optgroup label="String & Generic Object">
+                            {specialTypes.map((t) => (
+                              <option key={t.value} value={t.value}>
+                                {t.label}
+                              </option>
+                            ))}
+                          </optgroup>
+                          {canvasTypes.length > 0 && (
+                            <optgroup label="Canvas Objects & Handles">
+                              {canvasTypes.map((o) => (
+                                <option key={o.key} value={o.key}>
+                                  {o.label}
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                          {canvasOutputs.length > 0 && (
+                            <optgroup label="Canvas Block Outputs">
+                              {canvasOutputs.map((o) => (
+                                <option key={o.key} value={o.key}>
+                                  {o.label}
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                          <optgroup label="Global / Struct">
+                            <option value="__custom__">Custom C Type / Struct…</option>
+                          </optgroup>
+                        </select>
+                        <input
+                          type="number"
+                          min={1}
+                          max={256}
+                          value={port.type === 'string' && kind === 'out' ? (port.arrayLen ?? 32) : (port.arrayLen ?? 1)}
+                          onChange={(e) => {
+                            const v = Math.max(1, Math.min(256, Number(e.target.value) || 1));
+                            update({ arrayLen: v > 1 ? v : undefined });
+                          }}
+                          title={
+                            port.type === 'string' && kind === 'out'
+                              ? 'Output string buffer size (2–256 bytes, default 32)'
+                              : 'Length (1 = scalar, 2–256 = array)'
+                          }
+                          className="px-1 py-0.5 text-[10.5px] font-mono text-center tabular-nums border border-[#d0d7de] bg-white focus:outline-none focus:border-[#CC0000]"
+                        />
+                        <button
+                          type="button"
+                          onClick={remove}
+                          title="Remove port"
+                          className="p-0.5 text-[#57606a] hover:text-[#cf222e] cursor-pointer flex items-center justify-center"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                      {port.type === 'custom' && (
+                        <input
+                          type="text"
+                          list={datalistId}
+                          value={port.customType || ''}
+                          placeholder="e.g. Filter_1_state_t, UART_Regs *, MyPacket_t"
+                          onChange={(e) => update({ customType: e.target.value, refLabel: undefined })}
+                          title="Global C struct, typedef, or pointer type"
+                          className="w-full px-1.5 py-0.5 text-[10.5px] font-mono border border-[#d0d7de] bg-[#f8fafc] focus:outline-none focus:border-[#CC0000]"
+                        />
+                      )}
+                      {port.refLabel && (
+                        <div className="text-[9.5px] text-[#0b7285] pl-0.5">
+                          Interface: {port.refLabel}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+
+        return (
+          <div className="space-y-3 pt-1 border-t border-[#e8ecf0]">
+            <datalist id={datalistId}>
+              {canvasTypes.map((o) => (
+                <option key={o.key} value={o.customType || ''} />
+              ))}
+            </datalist>
+            {renderPortList('in', inputs)}
+            {renderPortList('out', outputs)}
+            <div className="text-[10px] text-[#57606a] leading-snug">
+              Supports primitives, <code className="font-mono">string</code>, arrays (<code className="font-mono">Len &gt; 1</code>), <code className="font-mono">void*</code>, canvas structs/handles (<code className="font-mono">Filter_1_state_t</code>, <code className="font-mono">UART_Regs *</code>), block outputs, and custom global C types.
+            </div>
+            <CCodeEditor
+              mode="custom_c"
+              label={node.label}
+              code={String(node.params.code ?? '')}
+              inputs={inputs}
+              outputs={outputs}
+              scopeSymbols={scopeSymbols}
+              scopeNote="main.c scope: local params, ti_msp_dl_config.h globals/instances/macros, and other Custom C functions."
+              onChange={(nextCode) => onUpdateNodeParam(node.id, 'code', nextCode)}
+            />
+          </div>
+        );
+      })()}
     </div>
   );
 };
