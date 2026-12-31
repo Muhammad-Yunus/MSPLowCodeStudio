@@ -13,7 +13,7 @@ interface BoardViewProps {
   onValidatePins: () => void;
 }
 
-const BOARD_ASSET_PATH = '/assets/aistudio/Gemini_Generated_Image_d16fe35692dddf5e_bbe7538e.jpeg';
+const BOARD_ASSET_PATH = '/assets/board/weact-mspm0g3507.jpeg';
 const IMG_W = 1728;
 const IMG_H = 2304;
 

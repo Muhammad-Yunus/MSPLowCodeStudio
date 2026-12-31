@@ -312,4 +312,4 @@ git commit -m "chore: ignore and untrack public/assets/aistudio"
 git push
 ```
 
-*(Note: Keep the local board image file in `public/assets/aistudio/` on your machine so the interactive WeAct Studio MSPM0G3507 Board View continues to load it locally.)*
+*(Note: The interactive WeAct Studio MSPM0G3507 Board View asset is stored separately in `public/assets/board/weact-mspm0g3507.jpeg` and stays tracked in Git.)*
