@@ -1,4 +1,4 @@
-import { getComponentDef } from './catalog.ts';
+import { getComponentDef, getNodeExecutionRegion } from './catalog.ts';
 import {
   buildCustomCFunctionSignature,
   extractAvailableInterfaceTypes,
@@ -212,6 +212,13 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
   const taskNodes = graph.nodes.filter((n) => n.type === 'rtos_task');
   const delayNodes = graph.nodes.filter((n) => n.type === 'delay');
   const customCNodes = graph.nodes.filter((n) => n.type === 'custom_c');
+  const execRegions = graph.nodes.filter((n) => n.type === 'exec_region');
+  const periodicRegions = execRegions.filter((n) => n.params.regionKind === 'periodic');
+  const needsSysTick =
+    systickNodes.length > 0 ||
+    taskNodes.length > 0 ||
+    periodicRegions.length > 0 ||
+    delayNodes.some((d) => d.params.mode !== 'BLOCKING');
   const pinNodes = graph.nodes.filter((n) => n.type.startsWith('pin_'));
 
   const assignments = extractPinAssignments('local', graph);
@@ -336,6 +343,11 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
     hLines.push(`#define ${id}_PERIOD_CYCLES            (${reload}U)`);
     hLines.push(``);
   }
+  if (systickNodes.length === 0 && periodicRegions.length > 0) {
+    const reload = Math.min(0x00ffffff, Math.max(1, Math.round(mclkHz / 1000)));
+    hLines.push(`#define SYSTICK_AUTO_PERIOD_CYCLES       (${reload}U)`);
+    hLines.push(``);
+  }
 
   for (const node of dmaNodes) {
     const id = sanitizeCIdent(node.label).toUpperCase();
@@ -405,7 +417,7 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
   }
   if (ctrlRegNodes.length || statRegNodes.length) hLines.push(``);
 
-  if (systickNodes.length > 0 || taskNodes.length > 0 || delayNodes.some((d) => d.params.mode !== 'BLOCKING')) {
+  if (needsSysTick) {
     hLines.push(`extern volatile uint32_t g_systick_ms;`);
     hLines.push(``);
   }
@@ -454,17 +466,21 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
   }
   if (logicNodes.length > 0) hLines.push(``);
 
-  // Periodic Tasks & Delays
+  // Periodic Tasks, Execution Regions & Delays
   for (const node of taskNodes) {
     const id = sanitizeCIdent(node.label);
     hLines.push(`extern volatile bool g_${id}_due;`);
     hLines.push(`void ${id}_run(void);`);
   }
+  for (const reg of periodicRegions) {
+    const rid = sanitizeCIdent(reg.label);
+    hLines.push(`extern volatile bool g_${rid}_due;`);
+  }
   for (const node of delayNodes) {
     const id = sanitizeCIdent(node.label);
     hLines.push(node.params.mode === 'BLOCKING' ? `void ${id}_wait(void);` : `bool ${id}_elapsed(void);`);
   }
-  if (taskNodes.length || delayNodes.length) hLines.push(``);
+  if (taskNodes.length || periodicRegions.length || delayNodes.length) hLines.push(``);
 
   // Init prototypes
   hLines.push(`void SYSCFG_DL_init(void);`);
@@ -476,7 +492,7 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
   if (dacNodes.length > 0) hLines.push(`void SYSCFG_DL_DAC12_init(void);`);
   if (compNodes.length > 0) hLines.push(`void SYSCFG_DL_COMP_init(void);`);
   if (timerNodes.length > 0 || pwmNodes.length > 0) hLines.push(`void SYSCFG_DL_Timer_init(void);`);
-  if (systickNodes.length > 0) hLines.push(`void SYSCFG_DL_SYSTICK_init(void);`);
+  if (systickNodes.length > 0 || periodicRegions.length > 0) hLines.push(`void SYSCFG_DL_SYSTICK_init(void);`);
   if (dmaNodes.length > 0) hLines.push(`void SYSCFG_DL_DMA_init(void);`);
   if (rtcNodes.length > 0) hLines.push(`void SYSCFG_DL_RTC_init(void);`);
   if (mathaclNodes.length > 0) hLines.push(`void SYSCFG_DL_MATHACL_init(void);`);
@@ -516,10 +532,13 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
   }
   if (ctrlRegNodes.length || statRegNodes.length) cLines.push(``);
 
-  if (systickNodes.length > 0 || taskNodes.length > 0 || delayNodes.some((d) => d.params.mode !== 'BLOCKING')) {
+  if (needsSysTick) {
     cLines.push(`volatile uint32_t g_systick_ms = 0U;`);
     for (const t of taskNodes) {
       cLines.push(`volatile bool g_${sanitizeCIdent(t.label)}_due = false;`);
+    }
+    for (const reg of periodicRegions) {
+      cLines.push(`volatile bool g_${sanitizeCIdent(reg.label)}_due = false;`);
     }
     cLines.push(``);
   }
@@ -541,7 +560,7 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
   if (i2cNodes.length > 0) cLines.push(`    SYSCFG_DL_I2C_init();`);
   if (spiNodes.length > 0) cLines.push(`    SYSCFG_DL_SPI_init();`);
   if (mcanNodes.length > 0) cLines.push(`    SYSCFG_DL_MCAN_init();`);
-  if (systickNodes.length > 0) cLines.push(`    SYSCFG_DL_SYSTICK_init();`);
+  if (systickNodes.length > 0 || periodicRegions.length > 0) cLines.push(`    SYSCFG_DL_SYSTICK_init();`);
   cLines.push(`}`, ``);
 
   // SYSCTL
@@ -908,7 +927,7 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
     cLines.push(`}`, ``);
   }
 
-  // SysTick
+  // SysTick (explicit block or auto-enabled by periodic execution regions)
   if (systickNodes.length > 0) {
     const st = systickNodes[0];
     const id = sanitizeCIdent(st.label).toUpperCase();
@@ -928,8 +947,25 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
         const p = Math.max(1, Number(t.params.periodMs ?? 10));
         cLines.push(`    if ((g_systick_ms % ${p}U) == 0U) { g_${tid}_due = true; }`);
       }
+      for (const reg of periodicRegions) {
+        const rid = sanitizeCIdent(reg.label);
+        const p = Math.max(1, Number(reg.params.periodMs ?? 1000));
+        cLines.push(`    if ((g_systick_ms % ${p}U) == 0U) { g_${rid}_due = true; }`);
+      }
       cLines.push(`}`, ``);
     }
+  } else if (periodicRegions.length > 0) {
+    cLines.push(`void SYSCFG_DL_SYSTICK_init(void) {`);
+    cLines.push(`    DL_SYSTICK_config(SYSTICK_AUTO_PERIOD_CYCLES);`);
+    cLines.push(`}`, ``);
+    cLines.push(`void SysTick_Handler(void) {`);
+    cLines.push(`    g_systick_ms++;`);
+    for (const reg of periodicRegions) {
+      const rid = sanitizeCIdent(reg.label);
+      const p = Math.max(1, Number(reg.params.periodMs ?? 1000));
+      cLines.push(`    if ((g_systick_ms % ${p}U) == 0U) { g_${rid}_due = true; }`);
+    }
+    cLines.push(`}`, ``);
   }
 
   // DMA
@@ -1605,12 +1641,28 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
   const customCFuncDecls: string[] = [];
   const customCOutputExprs = new Map<string, string>();
   const customCCallLines: string[] = [];
+  const customCCallGroups = new Map<string, { region: SchematicNode | null; lines: string[] }>();
+  const getCallGroup = (region: SchematicNode | null) => {
+    const key = region ? region.id : '__global__';
+    let group = customCCallGroups.get(key);
+    if (!group) {
+      group = { region, lines: [] };
+      customCCallGroups.set(key, group);
+    }
+    return group;
+  };
 
   for (const custom of customCNodes) {
     const fnId = sanitizeCFuncName(custom.label);
     const { inputs, outputs } = parseCustomCPorts(custom.params);
     const sig = buildCustomCFunctionSignature(custom.label, inputs, outputs);
     const body = String(custom.params.code || '').replace(/\r\n/g, '\n');
+    const region = getNodeExecutionRegion(graph, custom) ?? null;
+    const regionKind = region ? String(region.params.regionKind || 'main_loop') : 'main_loop';
+    const isPeriodicRegion = region && regionKind === 'periodic';
+    const indent = isPeriodicRegion ? '            ' : '        ';
+    const innerIndent = `${indent}    `;
+    const groupLines = getCallGroup(region).lines;
 
     customCFuncDecls.push(`/* Function Block: ${custom.label} */`);
     customCFuncDecls.push(`${sig} {`);
@@ -1641,8 +1693,8 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
       return canvasTypes.find((t) => (t.customType || '').replace(/\s+/g, '') === norm)?.defaultExpr;
     };
 
-    customCCallLines.push(`        /* Function Block Call: ${custom.label} */`);
-    customCCallLines.push(`        {`);
+    groupLines.push(`${indent}/* Function Block Call: ${custom.label} */`);
+    groupLines.push(`${indent}{`);
     const callArgs: string[] = [];
     for (const inp of inputs) {
       const inVar = `${fnId}_in_${sanitizeCFuncName(inp.name)}`;
@@ -1654,36 +1706,36 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
 
       if (inpInfo.isString) {
         if (inp.arrayLen && inp.arrayLen > 1) {
-          customCCallLines.push(`            char ${inVar}[${inpInfo.bufLen}] = {0};`);
+          groupLines.push(`${innerIndent}char ${inVar}[${inpInfo.bufLen}] = {0};`);
         } else {
           const initExpr = prevCustomExpr || '""';
-          customCCallLines.push(`            const char *${inVar} = ${initExpr};`);
+          groupLines.push(`${innerIndent}const char *${inVar} = ${initExpr};`);
         }
         callArgs.push(inVar);
       } else if (inpInfo.isVoidPtr) {
         if (inp.arrayLen && inp.arrayLen > 1) {
-          customCCallLines.push(`            const void *${inVar}[${inpInfo.bufLen}] = {0};`);
+          groupLines.push(`${innerIndent}const void *${inVar}[${inpInfo.bufLen}] = {0};`);
         } else {
           const initExpr = prevCustomExpr || 'NULL';
-          customCCallLines.push(`            const void *${inVar} = ${initExpr};`);
+          groupLines.push(`${innerIndent}const void *${inVar} = ${initExpr};`);
         }
         callArgs.push(inVar);
       } else if (inpInfo.isCustom) {
         if (inp.arrayLen && inp.arrayLen > 1) {
           const ptrBase = inpInfo.isPointer ? inpInfo.baseType : `${inpInfo.baseType}`;
-          customCCallLines.push(`            ${ptrBase} ${inVar}[${inpInfo.bufLen}] = {0};`);
+          groupLines.push(`${innerIndent}${ptrBase} ${inVar}[${inpInfo.bufLen}] = {0};`);
           callArgs.push(inVar);
         } else if (inpInfo.isPointer) {
           const initExpr = prevCustomExpr || findDefaultCanvasExpr(inp.customType) || 'NULL';
-          customCCallLines.push(`            ${inpInfo.baseType} ${inVar} = ${initExpr};`);
+          groupLines.push(`${innerIndent}${inpInfo.baseType} ${inVar} = ${initExpr};`);
           callArgs.push(inVar);
         } else {
           const initExpr = prevCustomExpr ? `&${prevCustomExpr}` : findDefaultCanvasExpr(inp.customType) || 'NULL';
-          customCCallLines.push(`            const ${inpInfo.baseType} *${inVar} = ${initExpr};`);
+          groupLines.push(`${innerIndent}const ${inpInfo.baseType} *${inVar} = ${initExpr};`);
           callArgs.push(inVar);
         }
       } else if (inp.arrayLen && inp.arrayLen > 1) {
-        customCCallLines.push(`            ${inpInfo.baseType} ${inVar}[${inpInfo.bufLen}] = {0};`);
+        groupLines.push(`${innerIndent}${inpInfo.baseType} ${inVar}[${inpInfo.bufLen}] = {0};`);
         callArgs.push(inVar);
       } else {
         let initExpr = getTypeDefaultInit(inp.type, inp.arrayLen, inp.customType);
@@ -1704,7 +1756,7 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
             if (bExpr) initExpr = `(${inpInfo.baseType})(${bExpr})`;
           }
         }
-        customCCallLines.push(`            ${inpInfo.baseType} ${inVar} = ${initExpr};`);
+        groupLines.push(`${innerIndent}${inpInfo.baseType} ${inVar} = ${initExpr};`);
         callArgs.push(inVar);
       }
     }
@@ -1712,70 +1764,135 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
       const outVar = `${fnId}_${sanitizeCFuncName(out.name)}`;
       const outInfo = resolveCustomPortCType(out);
       if (outInfo.isString) {
-        customCCallLines.push(`            char ${outVar}[${outInfo.bufLen}] = {0};`);
+        groupLines.push(`${innerIndent}char ${outVar}[${outInfo.bufLen}] = {0};`);
         callArgs.push(outVar);
       } else if (outInfo.isVoidPtr) {
         if (out.arrayLen && out.arrayLen > 1) {
-          customCCallLines.push(`            void *${outVar}[${outInfo.bufLen}] = {0};`);
+          groupLines.push(`${innerIndent}void *${outVar}[${outInfo.bufLen}] = {0};`);
           callArgs.push(outVar);
         } else {
-          customCCallLines.push(`            void *${outVar} = NULL;`);
+          groupLines.push(`${innerIndent}void *${outVar} = NULL;`);
           callArgs.push(`&${outVar}`);
         }
       } else if (outInfo.isCustom) {
         if (out.arrayLen && out.arrayLen > 1) {
-          customCCallLines.push(`            ${outInfo.baseType} ${outVar}[${outInfo.bufLen}] = {0};`);
+          groupLines.push(`${innerIndent}${outInfo.baseType} ${outVar}[${outInfo.bufLen}] = {0};`);
           callArgs.push(outVar);
         } else if (outInfo.isPointer) {
-          customCCallLines.push(`            ${outInfo.baseType} ${outVar} = NULL;`);
+          groupLines.push(`${innerIndent}${outInfo.baseType} ${outVar} = NULL;`);
           callArgs.push(`&${outVar}`);
         } else {
-          customCCallLines.push(`            ${outInfo.baseType} ${outVar} = {0};`);
+          groupLines.push(`${innerIndent}${outInfo.baseType} ${outVar} = {0};`);
           callArgs.push(`&${outVar}`);
         }
       } else if (out.arrayLen && out.arrayLen > 1) {
-        customCCallLines.push(`            ${outInfo.baseType} ${outVar}[${outInfo.bufLen}] = {0};`);
+        groupLines.push(`${innerIndent}${outInfo.baseType} ${outVar}[${outInfo.bufLen}] = {0};`);
         callArgs.push(outVar);
       } else {
-        customCCallLines.push(`            ${outInfo.baseType} ${outVar} = ${getTypeDefaultInit(out.type, out.arrayLen, out.customType)};`);
+        groupLines.push(`${innerIndent}${outInfo.baseType} ${outVar} = ${getTypeDefaultInit(out.type, out.arrayLen, out.customType)};`);
         callArgs.push(`&${outVar}`);
       }
     }
-    customCCallLines.push(`            ${fnId}_fn(${callArgs.join(', ')});`);
+    groupLines.push(`${innerIndent}${fnId}_fn(${callArgs.join(', ')});`);
+
+    // Active wire-driven peripheral sink propagation (skip only if user code already drives the same peripheral directly)
     for (const out of outputs) {
       const outVar = `${fnId}_${sanitizeCFuncName(out.name)}`;
       const outInfo = resolveCustomPortCType(out);
-      if (outInfo.isString || outInfo.isVoidPtr || outInfo.isCustom || (out.arrayLen && out.arrayLen > 1)) {
-        customCCallLines.push(`            (void)${outVar};`);
-      } else {
-        // Propagate scalar outputs to directly connected stat_reg or pin_digital_out when not already written manually
-        const dstEdges = graph.edges.filter((e) => e.sourceNodeId === custom.id && e.sourcePortId === out.id);
-        let propagated = false;
-        for (const de of dstEdges) {
-          const dst = graph.nodes.find((n) => n.id === de.targetNodeId);
-          if (!dst) continue;
-          if (dst.type === 'stat_reg') {
-            const sid = sanitizeCIdent(dst.label);
-            if (!body.includes(`g_${sid}`)) {
-              customCCallLines.push(`            g_${sid} = (uint32_t)(${outVar});`);
-              propagated = true;
-            }
-          } else if (dst.type === 'pin_digital_out') {
-            const pid = sanitizeCIdent(dst.label).toUpperCase();
-            if (!body.includes(`${pid}_PIN`)) {
-              customCCallLines.push(
-                `            if (${outVar}) { DL_GPIO_setPins(${pid}_PORT, ${pid}_PIN); } else { DL_GPIO_clearPins(${pid}_PORT, ${pid}_PIN); }`
-              );
-              propagated = true;
-            }
+      const isArray = Boolean(out.arrayLen && out.arrayLen > 1);
+      const dstEdges = graph.edges.filter((e) => e.sourceNodeId === custom.id && e.sourcePortId === out.id);
+      let propagated = false;
+
+      for (const de of dstEdges) {
+        const dst = graph.nodes.find((n) => n.id === de.targetNodeId);
+        if (!dst) continue;
+
+        if (dst.type === 'uart' && de.targetPortId === 'data') {
+          const uId = sanitizeCIdent(dst.label).toUpperCase();
+          if (body.includes(`${uId}_INST`) && body.includes('DL_UART_')) continue;
+          if (outInfo.isString) {
+            groupLines.push(`${innerIndent}/* Wire sink: ${custom.label}.${out.name} -> ${dst.label}.data (string) */`);
+            groupLines.push(
+              `${innerIndent}for (uint32_t _i = 0U; _i < ${outInfo.bufLen}U && ${outVar}[_i] != '\\0'; _i++) { DL_UART_Main_transmitDataBlocking(${uId}_INST, (uint8_t)${outVar}[_i]); }`
+            );
+            propagated = true;
+          } else if (!outInfo.isVoidPtr && !outInfo.isCustom && isArray) {
+            groupLines.push(`${innerIndent}/* Wire sink: ${custom.label}.${out.name} -> ${dst.label}.data (array) */`);
+            groupLines.push(
+              `${innerIndent}for (uint32_t _i = 0U; _i < ${outInfo.bufLen}U; _i++) { DL_UART_Main_transmitDataBlocking(${uId}_INST, (uint8_t)${outVar}[_i]); }`
+            );
+            propagated = true;
+          } else if (!outInfo.isVoidPtr && !outInfo.isCustom) {
+            groupLines.push(`${innerIndent}/* Wire sink: ${custom.label}.${out.name} -> ${dst.label}.data */`);
+            const castExpr =
+              out.type === 'uint8_t' || out.type === 'char'
+                ? `(uint8_t)${outVar}`
+                : `(uint8_t)((uint32_t)${outVar} & 0xFFU)`;
+            groupLines.push(`${innerIndent}DL_UART_Main_transmitDataBlocking(${uId}_INST, ${castExpr});`);
+            propagated = true;
+          }
+        } else if (dst.type === 'dac12' && de.targetPortId === 'data' && !outInfo.isString && !outInfo.isVoidPtr && !outInfo.isCustom && !isArray) {
+          const dId = sanitizeCIdent(dst.label).toUpperCase();
+          if (body.includes(`${dId}_INST`) && body.includes('DL_DAC12_')) continue;
+          groupLines.push(`${innerIndent}/* Wire sink: ${custom.label}.${out.name} -> ${dst.label}.data */`);
+          groupLines.push(`${innerIndent}DL_DAC12_output12(${dId}_INST, (uint32_t)(${outVar} & 0x0FFFU));`);
+          propagated = true;
+        } else if (dst.type === 'pwm_timer' && de.targetPortId === 'en' && !outInfo.isString && !outInfo.isVoidPtr && !outInfo.isCustom && !isArray) {
+          const pId = sanitizeCIdent(dst.label).toUpperCase();
+          if (body.includes(`${pId}_INST`) && body.includes('setCaptureCompareValue')) continue;
+          const pApi = String(dst.params.instance || 'TIMA0').toUpperCase().startsWith('TIMG') ? 'DL_TimerG' : 'DL_TimerA';
+          const ccEnum = dst.params.ccChannel === 'CC1' ? 'DL_TIMER_CC_1_INDEX' : 'DL_TIMER_CC_0_INDEX';
+          groupLines.push(`${innerIndent}/* Wire sink: ${custom.label}.${out.name} -> ${dst.label}.en (duty 0..100%) */`);
+          groupLines.push(
+            `${innerIndent}{ uint32_t _duty = (uint32_t)(${outVar}); if (_duty > 100U) { _duty = 100U; } ${pApi}_setCaptureCompareValue(${pId}_INST, (${pId}_PERIOD_COUNTS * _duty) / 100U, ${ccEnum}); }`
+          );
+          propagated = true;
+        } else if (dst.type === 'stat_reg' && !outInfo.isString && !outInfo.isVoidPtr && !outInfo.isCustom && !isArray) {
+          const sid = sanitizeCIdent(dst.label);
+          if (!body.includes(`g_${sid}`)) {
+            groupLines.push(`${innerIndent}g_${sid} = (uint32_t)(${outVar});`);
+            propagated = true;
+          }
+        } else if (dst.type === 'pin_digital_out' && !outInfo.isString && !outInfo.isVoidPtr && !outInfo.isCustom && !isArray) {
+          const pid = sanitizeCIdent(dst.label).toUpperCase();
+          if (!body.includes(`${pid}_PIN`)) {
+            groupLines.push(`${innerIndent}/* Wire sink: ${custom.label}.${out.name} -> ${dst.label}.in */`);
+            groupLines.push(
+              `${innerIndent}if (${outVar}) { DL_GPIO_setPins(${pid}_PORT, ${pid}_PIN); } else { DL_GPIO_clearPins(${pid}_PORT, ${pid}_PIN); }`
+            );
+            propagated = true;
           }
         }
-        if (!propagated) {
-          customCCallLines.push(`            (void)${outVar};`);
-        }
+      }
+
+      if (!propagated) {
+        groupLines.push(`${innerIndent}(void)${outVar};`);
       }
     }
-    customCCallLines.push(`        }`);
+    groupLines.push(`${indent}}`);
+  }
+
+  for (const { region, lines } of customCCallGroups.values()) {
+    if (!region) {
+      customCCallLines.push(...lines);
+      continue;
+    }
+    const kind = String(region.params.regionKind || 'main_loop');
+    const rid = sanitizeCIdent(region.label);
+    if (kind === 'periodic') {
+      const periodMs = Math.max(1, Number(region.params.periodMs ?? 1000));
+      customCCallLines.push(`        /* Execution Region: ${region.label} (Periodic every ${periodMs} ms) */`);
+      customCCallLines.push(`        if (g_${rid}_due) {`);
+      customCCallLines.push(`            g_${rid}_due = false;`);
+      customCCallLines.push(...lines);
+      customCCallLines.push(`        }`);
+    } else if (kind === 'isr') {
+      customCCallLines.push(`        /* Execution Region: ${region.label} (ISR context — avoid blocking calls) */`);
+      customCCallLines.push(...lines);
+    } else {
+      customCCallLines.push(`        /* Execution Region: ${region.label} (while 1) */`);
+      customCCallLines.push(...lines);
+    }
   }
 
   const mainLines: string[] = [
@@ -1808,7 +1925,7 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
   for (const line of customCCallLines) {
     mainLines.push(line);
   }
-  if (wireLoopLines.length === 0 && taskNodes.length === 0 && customCNodes.length === 0) {
+  if (wireLoopLines.length === 0 && taskNodes.length === 0 && customCNodes.length === 0 && periodicRegions.length === 0) {
     mainLines.push(`        __WFI();`);
   }
   mainLines.push(`    }`, `}`);

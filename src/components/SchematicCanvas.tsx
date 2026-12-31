@@ -68,6 +68,15 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
         startClientY: number;
         originX: number;
         originY: number;
+        members?: { id: string; originX: number; originY: number }[];
+      }
+    | {
+        kind: 'resize_region';
+        nodeId: string;
+        startClientX: number;
+        startClientY: number;
+        originW: number;
+        originH: number;
       }
     | {
         kind: 'pan';
@@ -125,10 +134,34 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
       const dy = (e.clientY - dragState.startClientY) / viewport.zoom;
       const nx = snapToGrid(dragState.originX + dx);
       const ny = snapToGrid(dragState.originY + dy);
+      const snappedDx = nx - dragState.originX;
+      const snappedDy = ny - dragState.originY;
+      const memberOrigins = dragState.members
+        ? new Map(dragState.members.map((m) => [m.id, m]))
+        : null;
       onUpdateGraph(
         (prev) => ({
           ...prev,
-          nodes: prev.nodes.map((n) => (n.id === dragState.nodeId ? { ...n, x: nx, y: ny } : n)),
+          nodes: prev.nodes.map((n) => {
+            if (n.id === dragState.nodeId) return { ...n, x: nx, y: ny };
+            const mem = memberOrigins?.get(n.id);
+            if (mem) return { ...n, x: snapToGrid(mem.originX + snappedDx), y: snapToGrid(mem.originY + snappedDy) };
+            return n;
+          }),
+        }),
+        false
+      );
+    } else if (dragState?.kind === 'resize_region') {
+      const dx = (e.clientX - dragState.startClientX) / viewport.zoom;
+      const dy = (e.clientY - dragState.startClientY) / viewport.zoom;
+      const nw = Math.min(1600, Math.max(192, snapToGrid(dragState.originW + dx)));
+      const nh = Math.min(1200, Math.max(128, snapToGrid(dragState.originH + dy)));
+      onUpdateGraph(
+        (prev) => ({
+          ...prev,
+          nodes: prev.nodes.map((n) =>
+            n.id === dragState.nodeId ? { ...n, params: { ...n.params, width: nw, height: nh } } : n
+          ),
         }),
         false
       );
@@ -151,6 +184,7 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
   const handleMouseUp = () => {
     if (dragState) {
       const wasNodeDrag = dragState.kind === 'node';
+      const wasResize = dragState.kind === 'resize_region';
       setDragState(null);
       if (wasNodeDrag) {
         onUpdateGraph(
@@ -160,8 +194,62 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
           }),
           true
         );
+      } else if (wasResize) {
+        onUpdateGraph((prev) => ({ ...prev }), true);
       }
     }
+  };
+
+  const handleRegionMouseDown = (e: React.MouseEvent, region: SchematicNode) => {
+    e.stopPropagation();
+    if (tool === 'probe') {
+      const kind = String(region.params.regionKind || 'main_loop');
+      const extra = kind === 'periodic' ? ` · ${Math.max(1, Number(region.params.periodMs ?? 1000))} ms` : '';
+      onProbeInspect({
+        kind: 'node',
+        label: region.label,
+        info: `Execution Region (${kind}${extra})`,
+      });
+      return;
+    }
+    if (tool !== 'select') return;
+    onSelectNode(region.id);
+    onSelectEdge(null);
+    const rg = getNodeGeometry(region);
+    const members = graph.nodes
+      .filter((n) => {
+        if (n.id === region.id || n.type === 'exec_region') return false;
+        const ng = getNodeGeometry(n);
+        const cx = n.x + ng.width / 2;
+        const cy = n.y + ng.height / 2;
+        return cx >= region.x && cx <= region.x + rg.width && cy >= region.y && cy <= region.y + rg.height;
+      })
+      .map((n) => ({ id: n.id, originX: snapToGrid(n.x), originY: snapToGrid(n.y) }));
+    setDragState({
+      kind: 'node',
+      nodeId: region.id,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      originX: snapToGrid(region.x),
+      originY: snapToGrid(region.y),
+      members,
+    });
+  };
+
+  const handleRegionResizeMouseDown = (e: React.MouseEvent, region: SchematicNode) => {
+    e.stopPropagation();
+    if (tool !== 'select') return;
+    onSelectNode(region.id);
+    onSelectEdge(null);
+    const rg = getNodeGeometry(region);
+    setDragState({
+      kind: 'resize_region',
+      nodeId: region.id,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      originW: rg.width,
+      originH: rg.height,
+    });
   };
 
   const handleNodeMouseDown = (e: React.MouseEvent, node: SchematicNode) => {
@@ -454,6 +542,119 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
         <rect x="0" y="0" width="100%" height="100%" fill="url(#mlc-dot-grid)" pointerEvents="none" />
 
         <g transform={`translate(${viewport.x}, ${viewport.y}) scale(${viewport.zoom})`}>
+          {/* Execution Region Frames Layer (behind wires and blocks, never blocks wire routing) */}
+          {graph.nodes
+            .filter((n) => n.type === 'exec_region')
+            .map((region) => {
+              const geom = getNodeGeometry(region);
+              const kind = String(region.params.regionKind || 'main_loop');
+              const isSel = selectedNodeId === region.id;
+              const palette =
+                kind === 'periodic'
+                  ? {
+                      border: isSel ? '#CC0000' : '#9a6700',
+                      fill: 'rgba(255, 251, 235, 0.58)',
+                      headerBg: isSel ? '#fdecec' : '#fff3c4',
+                      headerText: isSel ? '#CC0000' : '#7a5200',
+                      badge: `PERIODIC ${Math.max(1, Number(region.params.periodMs ?? 1000))} ms`,
+                    }
+                  : kind === 'isr'
+                    ? {
+                        border: isSel ? '#CC0000' : '#cf222e',
+                        fill: 'rgba(255, 245, 245, 0.55)',
+                        headerBg: isSel ? '#fdecec' : '#ffebe9',
+                        headerText: isSel ? '#CC0000' : '#a40e26',
+                        badge: 'ISR CONTEXT',
+                      }
+                    : {
+                        border: isSel ? '#CC0000' : '#0969da',
+                        fill: 'rgba(240, 247, 255, 0.52)',
+                        headerBg: isSel ? '#fdecec' : '#ddf4ff',
+                        headerText: isSel ? '#CC0000' : '#0550ae',
+                        badge: 'WHILE (1)',
+                      };
+              const headerText = `${palette.badge} · ${region.label}`;
+              const headerW = Math.min(geom.width, Math.max(132, headerText.length * 6.8 + 20));
+              return (
+                <g key={region.id} transform={`translate(${snapToGrid(region.x)}, ${snapToGrid(region.y)})`}>
+                  {/* Translucent frame body (pointerEvents=none so inner blocks & wires stay directly clickable) */}
+                  <rect
+                    x={0}
+                    y={0}
+                    width={geom.width}
+                    height={geom.height}
+                    fill={palette.fill}
+                    stroke={palette.border}
+                    strokeWidth={isSel ? 2 : 1.5}
+                    strokeDasharray="6 4"
+                    pointerEvents="none"
+                  />
+                  {/* Clickable dashed outline ring */}
+                  <rect
+                    x={0}
+                    y={0}
+                    width={geom.width}
+                    height={geom.height}
+                    fill="none"
+                    stroke="transparent"
+                    strokeWidth={8}
+                    className={tool === 'select' ? 'cursor-move' : 'cursor-pointer'}
+                    onMouseDown={(e) => handleRegionMouseDown(e, region)}
+                  />
+                  {/* Draggable header tab */}
+                  <g
+                    className={tool === 'select' ? 'cursor-move' : 'cursor-pointer'}
+                    onMouseDown={(e) => handleRegionMouseDown(e, region)}
+                  >
+                    <rect
+                      x={0}
+                      y={0}
+                      width={headerW}
+                      height={22}
+                      fill={palette.headerBg}
+                      stroke={palette.border}
+                      strokeWidth={isSel ? 2 : 1.25}
+                    />
+                    <text
+                      x={8}
+                      y={14.5}
+                      fontSize={10}
+                      fontWeight={700}
+                      fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                      fill={palette.headerText}
+                    >
+                      {headerText}
+                    </text>
+                  </g>
+                  {/* Bottom-right resize handle */}
+                  {tool === 'select' && (
+                    <g
+                      className="cursor-nwse-resize"
+                      onMouseDown={(e) => handleRegionResizeMouseDown(e, region)}
+                    >
+                      <rect
+                        x={geom.width - 12}
+                        y={geom.height - 12}
+                        width={12}
+                        height={12}
+                        fill={palette.headerBg}
+                        stroke={palette.border}
+                        strokeWidth={1.25}
+                      />
+                      <line
+                        x1={geom.width - 8}
+                        y1={geom.height - 3}
+                        x2={geom.width - 3}
+                        y2={geom.height - 8}
+                        stroke={palette.headerText}
+                        strokeWidth={1}
+                      />
+                    </g>
+                  )}
+                </g>
+              );
+            })}
+
           {/* Orthogonal Wires Layer (STRICT 16px grid-snapped 90° miter joints, ZERO rounded corners) */}
           {routedEdges.map(({ edge, pts, color }) => {
             const isSel = selectedEdgeId === edge.id;
@@ -534,7 +735,9 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
           )}
 
           {/* Schematic Blocks Layer */}
-          {graph.nodes.map((node) => {
+          {graph.nodes
+            .filter((node) => node.type !== 'exec_region')
+            .map((node) => {
             const pinName = String(node.pin || node.params.pin || '').toUpperCase();
             let portCompatibility: Record<string, 'compatible' | 'incompatible' | 'source'> | undefined;
             if (wireDraft) {
@@ -609,32 +812,52 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
             viewBox={`${minimapBounds.minX} ${minimapBounds.minY} ${minimapBounds.width} ${minimapBounds.height}`}
             className="w-full h-full bg-[#f8fafc] border border-[#e8ecf0]"
           >
-            {graph.nodes.map((n) => {
-              const def = getComponentDef(n.type);
-              const fill =
-                def?.theme === 'yellow'
-                  ? '#f4d97d'
-                  : def?.theme === 'blue'
-                    ? '#b8d7f5'
-                    : def?.theme === 'green'
-                      ? '#b9e4c9'
-                      : def?.theme === 'purple'
-                        ? '#ded7f5'
-                        : '#d0d7de';
-              const geom = getNodeGeometry(n);
-              return (
-                <rect
-                  key={n.id}
-                  x={n.x}
-                  y={n.y}
-                  width={geom.width}
-                  height={geom.height}
-                  fill={fill}
-                  stroke="#57606a"
-                  strokeWidth={6}
-                />
-              );
-            })}
+            {graph.nodes
+              .slice()
+              .sort((a, b) => (a.type === 'exec_region' ? -1 : b.type === 'exec_region' ? 1 : 0))
+              .map((n) => {
+                const geom = getNodeGeometry(n);
+                if (n.type === 'exec_region') {
+                  const kind = String(n.params.regionKind || 'main_loop');
+                  const stroke = kind === 'periodic' ? '#9a6700' : kind === 'isr' ? '#cf222e' : '#0969da';
+                  return (
+                    <rect
+                      key={n.id}
+                      x={n.x}
+                      y={n.y}
+                      width={geom.width}
+                      height={geom.height}
+                      fill={kind === 'periodic' ? 'rgba(255,251,235,0.6)' : kind === 'isr' ? 'rgba(255,245,245,0.6)' : 'rgba(240,247,255,0.6)'}
+                      stroke={stroke}
+                      strokeWidth={6}
+                      strokeDasharray="18 12"
+                    />
+                  );
+                }
+                const def = getComponentDef(n.type);
+                const fill =
+                  def?.theme === 'yellow'
+                    ? '#f4d97d'
+                    : def?.theme === 'blue'
+                      ? '#b8d7f5'
+                      : def?.theme === 'green'
+                        ? '#b9e4c9'
+                        : def?.theme === 'purple'
+                          ? '#ded7f5'
+                          : '#d0d7de';
+                return (
+                  <rect
+                    key={n.id}
+                    x={n.x}
+                    y={n.y}
+                    width={geom.width}
+                    height={geom.height}
+                    fill={fill}
+                    stroke="#57606a"
+                    strokeWidth={6}
+                  />
+                );
+              })}
           </svg>
         </div>
       </div>

@@ -459,7 +459,15 @@ export const SchematicBlockSvg: React.FC<SchematicBlockProps> = ({
           {renderSymbol(
             def.symbol,
             w / 2 + (node.type === 'adc12' ? -4 : node.type === 'opa' ? -4 : 0),
-            node.type === 'compare' ? 58 : node.type === 'filter_lp' ? 68 : node.type === 'sysclock' ? 60 : node.type === 'pwm_timer' ? 62 : 70
+            node.type === 'compare' || node.type === 'logic_not' || node.type === 'logic_and' || node.type === 'logic_or'
+              ? 58
+              : node.type === 'filter_lp'
+                ? 68
+                : node.type === 'sysclock'
+                  ? 60
+                  : node.type === 'pwm_timer'
+                    ? 62
+                    : 70
           )}
 
           {/* Bottom Parameter Label */}

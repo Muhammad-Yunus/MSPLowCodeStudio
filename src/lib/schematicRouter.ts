@@ -597,7 +597,7 @@ export function routeSchematicEdges(
   domainColors: Record<string, string>
 ): RoutedEdgeResult[] {
   const nodeMap = new Map(nodes.map((n) => [n.id, n]));
-  const boxes = nodes.map(nodeToBox);
+  const boxes = nodes.filter((n) => n.type !== 'exec_region').map(nodeToBox);
   const occ = createOccupancy();
 
   interface PreparedEdge {
@@ -675,7 +675,7 @@ export function routeDraftWire(
   y2: number,
   sourceSide: PortDef['side']
 ): GridPoint[] {
-  const boxes = nodes.map(nodeToBox);
+  const boxes = nodes.filter((n) => n.type !== 'exec_region').map(nodeToBox);
   return routeOrthogonalAStar(
     x1,
     y1,
@@ -749,7 +749,7 @@ export function findWireBlockCollisions(
   nodes: SchematicNode[],
   routed: RoutedEdgeResult[]
 ): { edgeId: string; nodeId: string; x: number; y: number }[] {
-  const boxes = nodes.map(nodeToBox);
+  const boxes = nodes.filter((n) => n.type !== 'exec_region').map(nodeToBox);
   const hits: { edgeId: string; nodeId: string; x: number; y: number }[] = [];
   for (const { edge, pts } of routed) {
     if (pts.length < 2) continue;

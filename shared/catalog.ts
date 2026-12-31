@@ -978,6 +978,39 @@ export const COMPONENT_CATALOG: ComponentDef[] = [
     },
     paramSchema: [{ key: 'code', label: 'C/C++ Implementation', type: 'code' }],
   },
+  {
+    type: 'exec_region',
+    name: 'Execution Region Frame',
+    shortName: 'Region',
+    category: 'code_control',
+    description: 'Visual execution boundary showing which blocks run in while(1), Periodic SysTick, or ISR context.',
+    width: 464,
+    height: 192,
+    theme: 'blue',
+    symbol: 'exec_region',
+    ports: [],
+    defaultParams: {
+      regionKind: 'main_loop',
+      periodMs: 1000,
+      width: 464,
+      height: 192,
+    },
+    paramSchema: [
+      {
+        key: 'regionKind',
+        label: 'Execution Context',
+        type: 'select',
+        options: [
+          { value: 'main_loop', label: 'Main Loop — while (1)' },
+          { value: 'periodic', label: 'Periodic — SysTick Timer' },
+          { value: 'isr', label: 'ISR — Interrupt Context' },
+        ],
+      },
+      { key: 'periodMs', label: 'Period (for Periodic)', type: 'number', unit: 'ms', min: 1, max: 60000 },
+      { key: 'width', label: 'Frame Width', type: 'number', unit: 'px', min: 192, max: 1600 },
+      { key: 'height', label: 'Frame Height', type: 'number', unit: 'px', min: 128, max: 1200 },
+    ],
+  },
 ];
 
 export function getComponentDef(type: string): ComponentDef | undefined {
@@ -992,6 +1025,11 @@ export function getComponentDef(type: string): ComponentDef | undefined {
 export function getNodeGeometry(node: SchematicNode): { width: number; height: number; ports: PortDef[] } {
   const def = getComponentDef(node.type);
   if (!def) return { width: 144, height: 80, ports: [] };
+  if (node.type === 'exec_region') {
+    const w = snapToGrid(Math.max(192, Math.min(1600, Number(node.params.width ?? def.width) || def.width)));
+    const h = snapToGrid(Math.max(128, Math.min(1200, Number(node.params.height ?? def.height) || def.height)));
+    return { width: w, height: h, ports: [] };
+  }
   if (node.type !== 'custom_c') {
     return { width: def.width, height: def.height, ports: def.ports };
   }
@@ -1030,6 +1068,34 @@ export function getNodeGeometry(node: SchematicNode): { width: number; height: n
     });
   });
   return { width, height, ports };
+}
+
+/**
+ * Returns the innermost `exec_region` frame containing the center of `node`,
+ * or undefined when the node sits outside all execution region frames.
+ */
+export function getNodeExecutionRegion(
+  graph: { nodes: SchematicNode[] },
+  node: SchematicNode
+): SchematicNode | undefined {
+  if (node.type === 'exec_region') return undefined;
+  const geom = getNodeGeometry(node);
+  const cx = node.x + geom.width / 2;
+  const cy = node.y + geom.height / 2;
+  let best: SchematicNode | undefined;
+  let bestArea = Infinity;
+  for (const r of graph.nodes) {
+    if (r.type !== 'exec_region') continue;
+    const rg = getNodeGeometry(r);
+    if (cx >= r.x && cx <= r.x + rg.width && cy >= r.y && cy <= r.y + rg.height) {
+      const area = rg.width * rg.height;
+      if (area < bestArea) {
+        bestArea = area;
+        best = r;
+      }
+    }
+  }
+  return best;
 }
 
 /**
