@@ -279,13 +279,92 @@ function Test-CcsDirectory {
         return $false
     }
 
-    # Verify tiarmclang runs cleanly
-    try {
-        $clangVer = (& $tiarmclang --version 2>&1 | Select-Object -First 1)
-        if ($LASTEXITCODE -ne 0) { throw "Exit code $LASTEXITCODE" }
-        $clangVer = [string]$clangVer
-    } catch {
-        Write-Log "WARN" "tiarmclang.exe failed --version check at ${tiarmclang}: $_"
+    # Verify tiarmclang runs cleanly (capture stdout/stderr separately + 1 retry after 3s for transient Defender scan)
+    $clangVer = ""
+    $clangOk = $false
+    $clangAttempt = 0
+    $maxClangAttempts = 2
+    $lastExitCode = $null
+    $lastStderr = ""
+    $lastStdout = ""
+    $lastStartError = ""
+    $lastTimedOut = $false
+
+    while ($clangAttempt -lt $maxClangAttempts -and -not $clangOk) {
+        $clangAttempt++
+        $lastExitCode = $null
+        $lastStderr = ""
+        $lastStdout = ""
+        $lastStartError = ""
+        $lastTimedOut = $false
+        $proc = $null
+        try {
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $tiarmclang
+            $psi.Arguments = "--version"
+            $psi.UseShellExecute = $false
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.CreateNoWindow = $true
+
+            $proc = New-Object System.Diagnostics.Process
+            $proc.StartInfo = $psi
+            [void]$proc.Start()
+            $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+            $stderrTask = $proc.StandardError.ReadToEndAsync()
+
+            if (-not $proc.WaitForExit(15000)) {
+                $lastTimedOut = $true
+                try { $proc.Kill() } catch {}
+                throw "Timed out after 15 seconds"
+            }
+            $proc.WaitForExit()
+            $lastExitCode = $proc.ExitCode
+            $lastStdout = ($stdoutTask.GetAwaiter().GetResult()).Trim()
+            $lastStderr = ($stderrTask.GetAwaiter().GetResult()).Trim()
+
+            if ($lastExitCode -eq 0) {
+                $firstLine = ($lastStdout -split "\r?\n" | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1)
+                if ([string]::IsNullOrWhiteSpace($firstLine)) {
+                    $firstLine = ($lastStderr -split "\r?\n" | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1)
+                }
+                $clangVer = [string]$firstLine
+                $clangOk = $true
+            }
+        } catch {
+            $lastStartError = $_.Exception.Message
+        } finally {
+            if ($null -ne $proc) { $proc.Dispose() }
+        }
+
+        if (-not $clangOk -and $clangAttempt -lt $maxClangAttempts) {
+            if ($lastTimedOut -or ($null -eq $lastExitCode) -or ($lastExitCode -eq -1)) {
+                Write-Log "TRACE" "tiarmclang.exe --version attempt $clangAttempt did not complete cleanly (exit=$lastExitCode, err=$lastStartError). Waiting 3s and retrying once..."
+                Start-Sleep -Seconds 3
+            } else {
+                break
+            }
+        }
+    }
+
+    if (-not $clangOk) {
+        $isStartFailure = $lastTimedOut -or ($null -eq $lastExitCode) -or ($lastExitCode -eq -1)
+        if ($isStartFailure) {
+            $detailParts = @()
+            if ($null -ne $lastExitCode) { $detailParts += "exit code $lastExitCode" }
+            if (-not [string]::IsNullOrWhiteSpace($lastStartError)) { $detailParts += $lastStartError }
+            if (-not [string]::IsNullOrWhiteSpace($lastStderr)) { $detailParts += "stderr: $lastStderr" }
+            $detailText = if ($detailParts.Count -gt 0) { " ($($detailParts -join '; '))" } else { "" }
+            Write-Log "WARN" "tiarmclang.exe gagal start — kemungkinan diblok antivirus/Windows; izinkan di Windows Security lalu ulangi. Path: ${tiarmclang}${detailText}"
+        } else {
+            $errDetail = if (-not [string]::IsNullOrWhiteSpace($lastStderr)) { $lastStderr } else { $lastStdout }
+            $errDetail = ($errDetail -replace "\r?\n", " | ").Trim()
+            if ([string]::IsNullOrWhiteSpace($errDetail)) {
+                Write-Log "WARN" "tiarmclang.exe --version returned exit code $lastExitCode at ${tiarmclang} (no stderr output)."
+            } else {
+                Write-Log "WARN" "tiarmclang.exe --version returned exit code $lastExitCode at ${tiarmclang}: $errDetail"
+            }
+        }
         return $false
     }
 
@@ -451,9 +530,15 @@ function Test-SdkDirectory {
         $raw = Get-Content -LiteralPath $prodJson -Raw -ErrorAction SilentlyContinue
         if ($raw -match '"version"\s*:\s*"([^"]+)"') { $ver = $Matches[1] }
     }
-    $startup = Join-Path $dir "source\ti\devices\msp\m0p\startup_system_files\ticlang\startup_mspm0g3507_ticlang.c"
+    $startupDir  = Join-Path $dir "source\ti\devices\msp\m0p\startup_system_files\ticlang"
+    $startupPart = Join-Path $startupDir "startup_mspm0g3507_ticlang.c"
+    $startupFam  = Join-Path $startupDir "startup_mspm0g350x_ticlang.c"
+    $startup = if (Test-Path -LiteralPath $startupPart -PathType Leaf) { $startupPart }
+               elseif (Test-Path -LiteralPath $startupFam -PathType Leaf) { $startupFam }
+               else { "" }
     $linker  = Join-Path $dir "source\ti\devices\msp\m0p\linker_files\ticlang\mspm0g3507.cmd"
-    if (-not (Test-Path -LiteralPath $startup -PathType Leaf)) { Write-Log "WARN" "SDK missing startup_mspm0g3507_ticlang.c" }
+    if ($startup) { Write-Log "TRACE" "SDK startup source: $(Split-Path -Leaf $startup)" }
+    else { Write-Log "WARN" "SDK missing startup_mspm0g3507_ticlang.c and fallback startup_mspm0g350x_ticlang.c" }
     if (-not (Test-Path -LiteralPath $linker  -PathType Leaf)) { Write-Log "WARN" "SDK missing mspm0g3507.cmd linker script" }
 
     $script:Resolved.SdkPath    = $dir

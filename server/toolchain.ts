@@ -409,6 +409,7 @@ export async function runCcsBuild(
 
     const startupCandidate = firstExisting([
       path.join(sdkSrc, 'ti', 'devices', 'msp', 'm0p', 'startup_system_files', 'ticlang', 'startup_mspm0g3507_ticlang.c'),
+      path.join(sdkSrc, 'ti', 'devices', 'msp', 'm0p', 'startup_system_files', 'ticlang', 'startup_mspm0g350x_ticlang.c'),
     ]);
     if (startupCandidate) extraSources.push(startupCandidate);
 

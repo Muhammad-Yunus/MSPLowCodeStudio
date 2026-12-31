@@ -396,10 +396,39 @@ validate_ccs_dir() {
     return 1
   fi
 
-  # Verify tiarmclang executes cleanly
-  local clang_ver=""
-  if ! clang_ver="$("${tiarmclang}" --version 2>&1 | head -n1)"; then
-    log_warn "Found tiarmclang at ${tiarmclang}, but executing --version failed."
+  # Verify tiarmclang executes cleanly (capture stdout/stderr separately + 1 retry after 3s)
+  local clang_ver="" clang_rc=0 clang_attempt=0 clang_out="" clang_err=""
+  local tmp_out tmp_err
+  tmp_out="$(mktemp)"
+  tmp_err="$(mktemp)"
+  while (( clang_attempt < 2 )); do
+    clang_attempt=$((clang_attempt + 1))
+    : > "${tmp_out}"
+    : > "${tmp_err}"
+    if "${tiarmclang}" --version >"${tmp_out}" 2>"${tmp_err}"; then
+      clang_rc=0
+      clang_ver="$(head -n1 "${tmp_out}")"
+      [[ -z "${clang_ver}" ]] && clang_ver="$(head -n1 "${tmp_err}")"
+      break
+    else
+      clang_rc=$?
+      if (( clang_attempt < 2 )); then
+        log_trace "tiarmclang --version attempt ${clang_attempt} failed (exit ${clang_rc}); retrying in 3s..."
+        sleep 3
+      fi
+    fi
+  done
+  clang_out="$(tr '\n' ' ' < "${tmp_out}" | sed 's/[[:space:]]*$//')"
+  clang_err="$(tr '\n' ' ' < "${tmp_err}" | sed 's/[[:space:]]*$//')"
+  rm -f -- "${tmp_out}" "${tmp_err}"
+
+  if (( clang_rc != 0 )); then
+    local detail="${clang_err:-${clang_out}}"
+    if [[ -n "${detail}" ]]; then
+      log_warn "Found tiarmclang at ${tiarmclang}, but --version failed (exit ${clang_rc}): ${detail}"
+    else
+      log_warn "Found tiarmclang at ${tiarmclang}, but --version failed (exit ${clang_rc}, no stderr output). Check permissions or security software."
+    fi
     return 1
   fi
   log_trace "Verified tiarmclang: ${tiarmclang} -> ${clang_ver}"
@@ -568,7 +597,13 @@ validate_sdk_dir() {
 
   local prod_json="${dir}/.metadata/product.json"
   local dl_hdr="${dir}/source/ti/driverlib/driverlib.h"
-  local startup="${dir}/source/ti/devices/msp/m0p/startup_system_files/ticlang/startup_mspm0g3507_ticlang.c"
+  local startup_dir="${dir}/source/ti/devices/msp/m0p/startup_system_files/ticlang"
+  local startup=""
+  if [[ -f "${startup_dir}/startup_mspm0g3507_ticlang.c" ]]; then
+    startup="${startup_dir}/startup_mspm0g3507_ticlang.c"
+  elif [[ -f "${startup_dir}/startup_mspm0g350x_ticlang.c" ]]; then
+    startup="${startup_dir}/startup_mspm0g350x_ticlang.c"
+  fi
   local linker="${dir}/source/ti/devices/msp/m0p/linker_files/ticlang/mspm0g3507.cmd"
 
   if [[ ! -f "${dl_hdr}" ]]; then
@@ -580,8 +615,10 @@ validate_sdk_dir() {
   if [[ -f "${prod_json}" ]]; then
     ver="$(grep -Eo '"version"[[:space:]]*:[[:space:]]*"[^"]+"' "${prod_json}" 2>/dev/null | head -n1 | sed -E 's/.*"([^"]+)"$/\1/' || true)"
   fi
-  if [[ ! -f "${startup}" ]]; then
-    log_warn "SDK at ${dir} is missing startup_mspm0g3507_ticlang.c."
+  if [[ -n "${startup}" ]]; then
+    log_trace "SDK startup source: $(basename -- "${startup}")"
+  else
+    log_warn "SDK at ${dir} is missing startup_mspm0g3507_ticlang.c and fallback startup_mspm0g350x_ticlang.c."
   fi
   if [[ ! -f "${linker}" ]]; then
     log_warn "SDK at ${dir} is missing mspm0g3507.cmd linker script."
