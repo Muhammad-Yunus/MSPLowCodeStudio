@@ -453,6 +453,15 @@ app.post('/api/projects/:id/build', async (req, res) => {
       .where(eq(schema.schematics.projectId, project.id))
       .get();
     if (sch) {
+      const drcStart = Date.now();
+      broadcastLog({
+        id: `drc-start-${Date.now()}`,
+        timestamp: new Date().toISOString(),
+        channel: 'output',
+        stream: 'info',
+        text: '[DRC] Running schematic design rule check...',
+        projectId: project.id,
+      });
       const graph: SchematicGraph = JSON.parse(sch.graphJson);
       const drc = runSchematicDRC(graph);
       if (drc.errors.length > 0) {
@@ -461,7 +470,7 @@ app.post('/api/projects/:id/build', async (req, res) => {
             id: `drc-${Date.now()}-${err.id}`,
             timestamp: new Date().toISOString(),
             channel: 'output',
-            stream: 'stderr',
+            stream: 'error',
             text: `[DRC ERROR] ${err.message}`,
             projectId: project.id,
           });
@@ -485,6 +494,14 @@ app.post('/api/projects/:id/build', async (req, res) => {
         });
         return;
       }
+      broadcastLog({
+        id: `drc-done-${Date.now()}`,
+        timestamp: new Date().toISOString(),
+        channel: 'output',
+        stream: drc.warnings.length > 0 ? 'warning' : 'success',
+        text: `[DRC] Passed (${Date.now() - drcStart} ms) — 0 errors, ${drc.warnings.length} warnings.`,
+        projectId: project.id,
+      });
     }
     const settings = getSettingsRow();
     const result = await runCcsBuild(settings, project.id, project.workspacePath, broadcastLog);

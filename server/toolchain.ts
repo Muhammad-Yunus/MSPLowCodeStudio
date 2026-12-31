@@ -429,12 +429,21 @@ export async function runSysConfigValidation(
   };
 }
 
+function formatDuration(ms: number): string {
+  if (ms < 1000) return `${ms} ms`;
+  return `${(ms / 1000).toFixed(2)} s`;
+}
+
 export async function runCcsBuild(
   settings: SettingsRecord,
   projectId: string,
   projectDir: string,
   emit: LogEmitter
 ): Promise<BuildResponse> {
+  const buildStart = Date.now();
+  const step1Start = Date.now();
+  emit(makeLog('output', 'info', `[1/4] Checking CCS 21.0.0 toolchain & MSPM0 SDK for ${MCU_INFO.partNumber}...`, projectId));
+
   const clang = resolveTiarmclangFromSettings(settings);
   const buildDir = path.join(projectDir, 'build');
   fs.mkdirSync(buildDir, { recursive: true });
@@ -442,8 +451,7 @@ export async function runCcsBuild(
   if (!clang) {
     const msg =
       'Code Composer Studio 21.0.0 compiler (tiarmclang) was not found on this host machine. Set your local CCS 21.0.0 and MSPM0 SDK paths in Settings.';
-    emit(makeLog('terminal', 'error', msg, projectId));
-    emit(makeLog('output', 'stderr', msg, projectId));
+    emit(makeLog('output', 'error', `[1/4] Toolchain check failed (${formatDuration(Date.now() - step1Start)}): ${msg}`, projectId));
     return {
       success: false,
       metrics: {
@@ -471,13 +479,7 @@ export async function runCcsBuild(
     };
   }
 
-  // Step 1: Run SysConfig if available
   const syscfgCli = resolveSysconfigFromSettings(settings);
-  if (syscfgCli) {
-    await runSysConfigValidation(settings, projectId, projectDir, emit);
-  }
-
-  // Step 2: Invoke real tiarmclang compiler & linker with MSPM0 SDK artifacts when present
   const elfPath = path.join(buildDir, 'firmware.out');
   const hexPath = path.join(buildDir, 'firmware.hex');
   const mapPath = path.join(buildDir, 'firmware.map');
@@ -494,25 +496,28 @@ export async function runCcsBuild(
   ];
   const extraSources: string[] = [];
   const extraLibs: string[] = [];
+  let startupCandidate = '';
+  let driverlibCandidate = '';
+  let linkerCandidate = '';
   if (settings.sdkPath && fs.existsSync(settings.sdkPath)) {
     const sdkSrc = path.join(settings.sdkPath, 'source');
     const cmsisInc = path.join(sdkSrc, 'third_party', 'CMSIS', 'Core', 'Include');
     if (fs.existsSync(sdkSrc)) args.push('-I', sdkSrc);
     if (fs.existsSync(cmsisInc)) args.push('-I', cmsisInc);
 
-    const startupCandidate = firstExisting([
+    startupCandidate = firstExisting([
       path.join(sdkSrc, 'ti', 'devices', 'msp', 'm0p', 'startup_system_files', 'ticlang', 'startup_mspm0g3507_ticlang.c'),
       path.join(sdkSrc, 'ti', 'devices', 'msp', 'm0p', 'startup_system_files', 'ticlang', 'startup_mspm0g350x_ticlang.c'),
     ]);
     if (startupCandidate) extraSources.push(startupCandidate);
 
-    const driverlibCandidate = firstExisting([
+    driverlibCandidate = firstExisting([
       path.join(sdkSrc, 'ti', 'driverlib', 'lib', 'ticlang', 'm0p', 'mspm0g1x0x_g3x0x', 'driverlib.a'),
       path.join(sdkSrc, 'ti', 'driverlib', 'lib', 'ticlang', 'm0p', 'mspm0g350x', 'driverlib.a'),
     ]);
     if (driverlibCandidate) extraLibs.push(driverlibCandidate);
 
-    const linkerCandidate = firstExisting([
+    linkerCandidate = firstExisting([
       path.join(sdkSrc, 'ti', 'devices', 'msp', 'm0p', 'linker_files', 'ticlang', 'mspm0g3507.cmd'),
     ]);
     if (linkerCandidate) extraLibs.push(linkerCandidate);
@@ -527,28 +532,104 @@ export async function runCcsBuild(
     elfPath
   );
 
-  emit(makeLog('output', 'info', `Starting real CCS 21.0.0 build for ${MCU_INFO.partNumber}...`, projectId));
+  emit(makeLog('output', 'stdout', `  compiler : ${clang}`, projectId));
+  emit(makeLog('output', 'stdout', `  startup  : ${startupCandidate ? path.basename(startupCandidate) : 'none'}`, projectId));
+  emit(makeLog('output', 'stdout', `  driverlib: ${driverlibCandidate ? path.basename(driverlibCandidate) : 'none'}`, projectId));
+  emit(makeLog('output', 'stdout', `  linker   : ${linkerCandidate ? path.basename(linkerCandidate) : 'none'}`, projectId));
+  emit(makeLog('output', 'stdout', `  sysconfig: ${syscfgCli || 'not configured'}`, projectId));
+  emit(makeLog('output', 'success', `[1/4] Toolchain & SDK ready (${formatDuration(Date.now() - step1Start)}).`, projectId));
+
+  // Step 2: Run SysConfig validation if available
+  const step2Start = Date.now();
+  if (syscfgCli) {
+    emit(makeLog('output', 'info', '[2/4] Running TI SysConfig pin & peripheral validation...', projectId));
+    const syscfgRes = await runSysConfigValidation(settings, projectId, projectDir, emit);
+    const syscfgStream: LogMessage['stream'] = !syscfgRes.success
+      ? 'error'
+      : syscfgRes.warnings.length > 0
+        ? 'warning'
+        : 'success';
+    emit(
+      makeLog(
+        'output',
+        syscfgStream,
+        `[2/4] SysConfig validation finished (${formatDuration(Date.now() - step2Start)}) — ${syscfgRes.conflicts.length} errors, ${syscfgRes.warnings.length} warnings.`,
+        projectId
+      )
+    );
+  } else {
+    emit(makeLog('output', 'warning', '[2/4] Skipped SysConfig validation (sysconfig_cli not configured).', projectId));
+  }
+
+  // Step 3: Compile & link with real tiarmclang
+  const step3Start = Date.now();
+  emit(makeLog('output', 'info', `[3/4] Compiling & linking firmware for ${MCU_INFO.partNumber} (tiarmclang)...`, projectId));
   const res = await runProcess(clang, args, projectDir, projectId, emit);
   const combined = `${res.stdout}\n${res.stderr}`.trim();
   const problems = parseCompilerProblems(combined);
-  const mem = parseMemoryMap(mapPath);
   const errors = problems.filter((p) => p.severity === 'error').length || (res.code === 0 ? 0 : 1);
   const warnings = problems.filter((p) => p.severity === 'warning').length;
-
-  let producedHex: string | null = null;
   const success = res.code === 0;
-  if (success) {
-    const objcopy = path.join(path.dirname(clang), os.platform() === 'win32' ? 'tiarmobjcopy.exe' : 'tiarmobjcopy');
-    if (fs.existsSync(objcopy)) {
-      const hexRes = await runProcess(objcopy, ['-O', 'ihex', elfPath, hexPath], projectDir, projectId, emit);
-      if (hexRes.code === 0 && fs.existsSync(hexPath)) producedHex = hexPath;
-    }
-  }
   emit(
     makeLog(
       'output',
       success ? (warnings > 0 ? 'warning' : 'success') : 'error',
-      success ? `Build succeeded (${errors} errors, ${warnings} warnings)` : `Build failed with exit code ${res.code}`,
+      `[3/4] Compile & link ${success ? 'finished' : 'failed'} (${formatDuration(Date.now() - step3Start)}, exit=${res.code}) — ${errors} errors, ${warnings} warnings.`,
+      projectId
+    )
+  );
+
+  // Step 4: Generate Intel HEX & parse memory map
+  const step4Start = Date.now();
+  let producedHex: string | null = null;
+  const mem = parseMemoryMap(mapPath);
+  if (success) {
+    const objcopy = path.join(path.dirname(clang), os.platform() === 'win32' ? 'tiarmobjcopy.exe' : 'tiarmobjcopy');
+    if (fs.existsSync(objcopy)) {
+      emit(makeLog('output', 'info', '[4/4] Generating Intel HEX image (tiarmobjcopy)...', projectId));
+      const hexRes = await runProcess(objcopy, ['-O', 'ihex', elfPath, hexPath], projectDir, projectId, emit);
+      if (hexRes.code === 0 && fs.existsSync(hexPath)) {
+        producedHex = hexPath;
+        const hexSize = fs.statSync(hexPath).size;
+        emit(
+          makeLog(
+            'output',
+            'success',
+            `[4/4] HEX generated: ${path.basename(hexPath)} (${hexSize.toLocaleString()} bytes, ${formatDuration(Date.now() - step4Start)}).`,
+            projectId
+          )
+        );
+      } else {
+        emit(
+          makeLog(
+            'output',
+            'error',
+            `[4/4] HEX generation failed (exit=${hexRes.code}, ${formatDuration(Date.now() - step4Start)}).`,
+            projectId
+          )
+        );
+      }
+    } else {
+      emit(makeLog('output', 'warning', '[4/4] Skipped HEX generation (tiarmobjcopy not found).', projectId));
+    }
+
+    if (mem.flash !== null || mem.sram !== null) {
+      const flashStr = mem.flash !== null ? `${mem.flash.toLocaleString()} / ${MCU_INFO.flashBytes.toLocaleString()} B` : '—';
+      const sramStr = mem.sram !== null ? `${mem.sram.toLocaleString()} / ${MCU_INFO.sramBytes.toLocaleString()} B` : '—';
+      emit(makeLog('output', 'info', `  memory   : Flash ${flashStr} | SRAM ${sramStr}`, projectId));
+    }
+  } else {
+    emit(makeLog('output', 'warning', '[4/4] Skipped HEX generation due to compile/link failure.', projectId));
+  }
+
+  const totalDur = formatDuration(Date.now() - buildStart);
+  emit(
+    makeLog(
+      'output',
+      success ? (warnings > 0 ? 'warning' : 'success') : 'error',
+      success
+        ? `Build succeeded (${errors} errors, ${warnings} warnings) in ${totalDur}`
+        : `Build failed with exit code ${res.code} in ${totalDur}`,
       projectId
     )
   );
@@ -578,9 +659,12 @@ export async function runProbeFlash(
   projectDir: string,
   emit: LogEmitter
 ): Promise<FlashResponse> {
+  const flashStart = Date.now();
   const probe = settings.defaultProbe;
   const detected = detectToolchain();
   const firmwarePath = path.join(projectDir, 'build', 'firmware.out');
+
+  emit(makeLog('output', 'info', `[1/2] Preparing probe (${probe}) & checking firmware binary...`, projectId));
 
   let binary = '';
   let args: string[] = [];
@@ -589,7 +673,7 @@ export async function runProbeFlash(
     binary = settings.jlinkPath || detected.jlinkPath;
     if (!binary) {
       const msg = 'SEGGER JLinkExe not found. Configure J-Link path in Settings or install SEGGER J-Link Software.';
-      emit(makeLog('terminal', 'error', msg, projectId));
+      emit(makeLog('output', 'error', `[1/2] Failed: ${msg}`, projectId));
       return { success: false, probe, command: 'JLinkExe', rawOutput: msg, missingTool: 'JLinkExe' };
     }
     const scriptPath = path.join(projectDir, 'build', 'flash.jlink');
@@ -603,7 +687,7 @@ export async function runProbeFlash(
     binary = settings.openocdPath || detected.openocdPath;
     if (!binary) {
       const msg = 'OpenOCD executable not found. Configure OpenOCD path in Settings.';
-      emit(makeLog('terminal', 'error', msg, projectId));
+      emit(makeLog('output', 'error', `[1/2] Failed: ${msg}`, projectId));
       return { success: false, probe, command: 'openocd', rawOutput: msg, missingTool: 'openocd' };
     }
     const ifaceCfg = probe === 'stlink' ? 'interface/stlink.cfg' : 'interface/cmsis-dap.cfg';
@@ -621,7 +705,7 @@ export async function runProbeFlash(
     binary = settings.dslitePath || detected.dslitePath;
     if (!binary) {
       const msg = 'TI DSLite (XDS110) executable not found. Configure CCS 21.0.0 path in Settings.';
-      emit(makeLog('terminal', 'error', msg, projectId));
+      emit(makeLog('output', 'error', `[1/2] Failed: ${msg}`, projectId));
       return { success: false, probe, command: 'DSLite', rawOutput: msg, missingTool: 'DSLite' };
     }
     args = ['load', '-f', firmwarePath];
@@ -629,7 +713,7 @@ export async function runProbeFlash(
     binary = settings.bslCliPath || detected.bslCliPath;
     if (!binary) {
       const msg = 'UART BSL CLI tool not found. Configure BSL CLI path in Settings.';
-      emit(makeLog('terminal', 'error', msg, projectId));
+      emit(makeLog('output', 'error', `[1/2] Failed: ${msg}`, projectId));
       return { success: false, probe, command: 'uart_bsl', rawOutput: msg, missingTool: 'uart_bsl' };
     }
     args = ['--port', settings.uartPort || 'COM3', '--file', firmwarePath];
@@ -637,13 +721,31 @@ export async function runProbeFlash(
 
   if (!fs.existsSync(firmwarePath)) {
     const msg = `No compiled firmware found at ${firmwarePath}. Run Build first with CCS 21.0.0.`;
-    emit(makeLog('terminal', 'error', msg, projectId));
+    emit(makeLog('output', 'error', `[1/2] Failed: ${msg}`, projectId));
     return { success: false, probe, command: binary, rawOutput: msg };
   }
 
+  const fwSize = fs.statSync(firmwarePath).size;
+  emit(makeLog('output', 'stdout', `  probe    : ${binary}`, projectId));
+  emit(makeLog('output', 'stdout', `  firmware : ${path.basename(firmwarePath)} (${fwSize.toLocaleString()} bytes)`, projectId));
+  emit(makeLog('output', 'success', `[1/2] Probe & firmware ready (${formatDuration(Date.now() - flashStart)}).`, projectId));
+
+  const step2Start = Date.now();
+  emit(makeLog('output', 'info', `[2/2] Flashing target ${MCU_INFO.partNumber} via ${probe} (${settings.swdClockKhz} kHz)...`, projectId));
   const res = await runProcess(binary, args, projectDir, projectId, emit);
+  const flashOk = res.code === 0;
+  emit(
+    makeLog(
+      'output',
+      flashOk ? 'success' : 'error',
+      flashOk
+        ? `[2/2] Flash succeeded via ${probe} (${formatDuration(Date.now() - step2Start)}).`
+        : `[2/2] Flash failed via ${probe} (exit=${res.code}, ${formatDuration(Date.now() - step2Start)}).`,
+      projectId
+    )
+  );
   return {
-    success: res.code === 0,
+    success: flashOk,
     probe,
     command: `${binary} ${args.join(' ')}`,
     rawOutput: `${res.stdout}\n${res.stderr}`.trim(),

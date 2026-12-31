@@ -58,6 +58,7 @@ import {
   Lightbulb,
   ToggleLeft,
   Wrench,
+  Loader2,
 } from 'lucide-react';
 import {
   COMPONENT_CATALOG,
@@ -541,6 +542,7 @@ export default function App() {
     setBottomCollapsed(false);
     setBottomTab('terminal');
     setMetrics((m) => ({ ...m, status: 'BUILDING' }));
+    pushLocalLog('output', 'info', `[Build] Saving schematic & preparing ${activeProject.name}...`);
     try {
       await api.saveSchematic(activeProject.id, graph);
       const res = await api.buildProject(activeProject.id);
@@ -564,6 +566,7 @@ export default function App() {
     setFlashing(true);
     setBottomCollapsed(false);
     setBottomTab('terminal');
+    pushLocalLog('output', 'info', `[Flash] Initiating Load & Flash for ${activeProject.name}...`);
     try {
       const res = await api.flashProject(activeProject.id);
       if (!res.success) {
@@ -1451,18 +1454,23 @@ export default function App() {
       {/* 5. Compact Status Bar */}
       <footer className="h-6 bg-[#f6f8fa] border-t border-[#d0d7de] px-3 flex items-center justify-between text-[11px] text-[#57606a] tabular-nums shrink-0">
         <div className="flex items-center gap-4 truncate">
-          <span>
-            Build:{' '}
+          <span className="inline-flex items-center gap-1.5">
+            {(building || flashing) && (
+              <Loader2 className="w-3 h-3 animate-spin text-[#0969da] shrink-0" aria-hidden="true" />
+            )}
+            <span>Build:</span>{' '}
             <strong
               className={
-                metrics.status === 'SUCCESS'
-                  ? 'text-[#1a7f37]'
-                  : metrics.status === 'FAILED' || metrics.status === 'TOOLCHAIN_MISSING'
-                    ? 'text-[#CC0000]'
-                    : 'text-[#000000]'
+                building || flashing
+                  ? 'text-[#0969da]'
+                  : metrics.status === 'SUCCESS'
+                    ? 'text-[#1a7f37]'
+                    : metrics.status === 'FAILED' || metrics.status === 'TOOLCHAIN_MISSING'
+                      ? 'text-[#CC0000]'
+                      : 'text-[#000000]'
               }
             >
-              {metrics.status}
+              {flashing ? 'FLASHING' : building ? 'BUILDING' : metrics.status}
             </strong>
           </span>
           <span>Flash: {flashLabel}</span>
