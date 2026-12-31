@@ -213,7 +213,7 @@ export interface LogMessage {
   id: string;
   timestamp: string;
   channel: 'output' | 'terminal' | 'telemetry';
-  stream: 'stdout' | 'stderr' | 'info' | 'command' | 'error';
+  stream: 'stdout' | 'stderr' | 'info' | 'command' | 'success' | 'warning' | 'error';
   text: string;
   projectId?: string;
 }

@@ -1402,7 +1402,7 @@ export default function App() {
                           }
                         }}
                         className={`w-full text-left flex items-start gap-2 px-1 py-0.5 hover:bg-[#f6f8fa] cursor-pointer ${
-                          p.severity === 'error' ? 'text-[#cf222e]' : p.severity === 'warning' ? 'text-[#9a6700]' : 'text-[#57606a]'
+                          p.severity === 'error' ? 'text-[#cf222e]' : p.severity === 'warning' ? 'text-[#bc4c00]' : 'text-[#57606a]'
                         }`}
                       >
                         <span className="uppercase text-[10px] font-semibold shrink-0">[{p.source}]</span>
@@ -1426,9 +1426,15 @@ export default function App() {
                       className={
                         l.stream === 'error' || l.stream === 'stderr'
                           ? 'text-[#cf222e]'
-                          : l.stream === 'command'
-                            ? 'text-[#CC0000] font-medium'
-                            : 'text-[#000000]'
+                          : l.stream === 'warning'
+                            ? 'text-[#bc4c00]'
+                            : l.stream === 'success'
+                              ? 'text-[#1a7f37] font-medium'
+                              : l.stream === 'info'
+                                ? 'text-[#0969da]'
+                                : l.stream === 'command'
+                                  ? 'text-[#374151]'
+                                  : 'text-[#4b5563]'
                       }
                     >
                       {l.text}

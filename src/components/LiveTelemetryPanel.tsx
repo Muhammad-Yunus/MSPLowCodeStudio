@@ -269,9 +269,15 @@ export const LiveTelemetryPanel: React.FC<LiveTelemetryPanelProps> = ({
                 className={
                   l.stream === 'error' || l.stream === 'stderr'
                     ? 'text-[#cf222e]'
-                    : l.stream === 'command'
-                      ? 'text-[#CC0000] font-medium'
-                      : 'text-[#000000]'
+                    : l.stream === 'warning'
+                      ? 'text-[#bc4c00]'
+                      : l.stream === 'success'
+                        ? 'text-[#1a7f37] font-medium'
+                        : l.stream === 'info'
+                          ? 'text-[#0969da]'
+                          : l.stream === 'command'
+                            ? 'text-[#374151]'
+                            : 'text-[#4b5563]'
                 }
               >
                 {l.text}

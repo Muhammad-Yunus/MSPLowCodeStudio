@@ -608,13 +608,38 @@ function Test-OptionalProbes {
     if ($script:Resolved.JLink) { Write-Log "OK" "SEGGER J-Link: $($script:Resolved.JLink)" }
     else { Write-Log "WARN" "SEGGER J-Link (JLink.exe) not found (optional)." }
 
-    $oInPath = Get-Command openocd.exe -ErrorAction SilentlyContinue
-    if ($oInPath) { $script:Resolved.OpenOCD = $oInPath.Source }
-    elseif (Test-Path -LiteralPath "C:\Program Files\OpenOCD\bin\openocd.exe" -PathType Leaf) {
-        $script:Resolved.OpenOCD = "C:\Program Files\OpenOCD\bin\openocd.exe"
+    # Strictly detect OpenOCD ONLY under TI directories (e.g. C:\ti) — ignore unrelated PATH installs such as oss-cad-suite
+    $ccsParent = if (-not [string]::IsNullOrWhiteSpace($script:Resolved.CcsRoot)) { Split-Path -Parent $script:Resolved.CcsRoot } else { "" }
+    $tiRoots = @($ccsParent, "C:\ti", (Join-Path $env:USERPROFILE "ti"), "D:\ti") |
+        Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
+        Select-Object -Unique
+
+    $ocdCandidates = @()
+    if (-not [string]::IsNullOrWhiteSpace($script:Resolved.CcsSubdir)) {
+        foreach ($sub in @("tools", "ccs_base", "utils")) {
+            $subPath = Join-Path $script:Resolved.CcsSubdir $sub
+            if (Test-Path -LiteralPath $subPath -PathType Container) {
+                $hits = Get-ChildItem -LiteralPath $subPath -Filter "openocd.exe" -File -Recurse -ErrorAction SilentlyContinue |
+                    Select-Object -ExpandProperty FullName
+                if ($hits) { $ocdCandidates += $hits }
+            }
+        }
     }
-    if ($script:Resolved.OpenOCD) { Write-Log "OK" "OpenOCD: $($script:Resolved.OpenOCD)" }
-    else { Write-Log "WARN" "OpenOCD not found (optional)." }
+    foreach ($root in $tiRoots) {
+        if (-not (Test-Path -LiteralPath $root -PathType Container)) { continue }
+        $ocdDirs = Get-ChildItem -LiteralPath $root -Directory -Filter "*openocd*" -ErrorAction SilentlyContinue |
+            Sort-Object Name -Descending
+        foreach ($od in $ocdDirs) {
+            foreach ($cand in @((Join-Path $od.FullName "bin\openocd.exe"), (Join-Path $od.FullName "openocd.exe"))) {
+                if (Test-Path -LiteralPath $cand -PathType Leaf) { $ocdCandidates += $cand }
+            }
+        }
+    }
+    if ($ocdCandidates.Count -gt 0) {
+        $script:Resolved.OpenOCD = ($ocdCandidates | Select-Object -Unique | Sort-Object -Descending | Select-Object -First 1)
+    }
+    if ($script:Resolved.OpenOCD) { Write-Log "OK" "OpenOCD (TI): $($script:Resolved.OpenOCD)" }
+    else { Write-Log "WARN" "OpenOCD not found under TI directories (optional; system PATH ignored)." }
 
     if ($script:Resolved.DSLite) { Write-Log "OK" "TI XDS110 DSLite (from CCS): $($script:Resolved.DSLite)" }
 }

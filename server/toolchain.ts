@@ -67,6 +67,49 @@ function listMatchingSubdirs(parent: string, prefix: string): string[] {
   }
 }
 
+function findFileUnder(root: string, fileName: string, maxDepth = 4): string {
+  if (!root || !fs.existsSync(root)) return '';
+  const targetLower = fileName.toLowerCase();
+  const skipDirs = new Set([
+    'node_modules',
+    '.git',
+    'doc',
+    'docs',
+    'examples',
+    'source',
+    'tirex4',
+    'eclipse',
+    'theia',
+    'install_info',
+    'install_logs',
+    'uninstallers',
+  ]);
+  const matches: string[] = [];
+
+  const walk = (dir: string, depth: number) => {
+    if (depth > maxDepth) return;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isFile() && entry.name.toLowerCase() === targetLower) {
+        matches.push(fullPath);
+      } else if (entry.isDirectory() && depth < maxDepth) {
+        if (!skipDirs.has(entry.name.toLowerCase())) {
+          walk(fullPath, depth + 1);
+        }
+      }
+    }
+  };
+
+  walk(root, 0);
+  return matches.sort().reverse()[0] || '';
+}
+
 export function detectToolchain(): DetectedToolchain {
   const platform = os.platform();
   const isWin = platform === 'win32';
@@ -80,35 +123,60 @@ export function detectToolchain(): DetectedToolchain {
   const ccsCandidates: string[] = [];
   const sdkCandidates: string[] = [];
   const syscfgCandidates: string[] = [];
+  const openocdSubdirs: string[] = [];
 
   for (const root of tiRoots) {
     for (const d of listMatchingSubdirs(root, 'ccs21')) ccsCandidates.push(d);
-    for (const d of listMatchingSubdirs(root, 'ccs')) ccsCandidates.push(d);
+    for (const d of listMatchingSubdirs(root, 'ccs')) {
+      if (!ccsCandidates.includes(d)) ccsCandidates.push(d);
+    }
     for (const d of listMatchingSubdirs(root, 'mspm0_sdk')) sdkCandidates.push(d);
     for (const d of listMatchingSubdirs(root, 'sysconfig')) {
       syscfgCandidates.push(path.join(d, isWin ? 'sysconfig_cli.bat' : 'sysconfig_cli.sh'));
     }
+    if (fs.existsSync(root)) {
+      try {
+        const dirs = fs
+          .readdirSync(root, { withFileTypes: true })
+          .filter((d) => d.isDirectory() && d.name.toLowerCase().includes('openocd'))
+          .map((d) => path.join(root, d.name))
+          .sort()
+          .reverse();
+        openocdSubdirs.push(...dirs);
+      } catch {
+        // ignore unreadable TI root
+      }
+    }
   }
 
   const ccsPath = firstExisting(ccsCandidates);
-  const tiarmclangPath =
-    findExecutableInPath([`tiarmclang${exe}`]) ||
-    firstExisting(
-      ccsCandidates.flatMap((ccs) => [
-        path.join(ccs, 'ccs', 'tools', 'compiler', 'ti-cgt-armllvm_4.0.1.LTS', 'bin', `tiarmclang${exe}`),
-        path.join(ccs, 'ccs', 'tools', 'compiler', 'ti-cgt-armllvm_4.0.0.LTS', 'bin', `tiarmclang${exe}`),
-        path.join(ccs, 'ccs', 'tools', 'compiler', 'ti-cgt-armllvm_3.2.2.LTS', 'bin', `tiarmclang${exe}`),
-      ])
-    );
 
-  const sysconfigPath =
-    findExecutableInPath([isWin ? 'sysconfig_cli.bat' : 'sysconfig_cli.sh', 'sysconfig_cli']) ||
-    firstExisting([
-      ...syscfgCandidates,
-      ...ccsCandidates.map((ccs) =>
-        path.join(ccs, 'ccs', 'utils', 'sysconfig_1.22.0', isWin ? 'sysconfig_cli.bat' : 'sysconfig_cli.sh')
-      ),
-    ]);
+  // Strictly prefer CCS-bundled tiarmclang (supports any ti-cgt-armllvm* version including 5.x)
+  const tiarmclangCandidates: string[] = [];
+  for (const ccs of ccsCandidates) {
+    const compilerParents = [
+      path.join(ccs, 'ccs', 'tools', 'compiler'),
+      path.join(ccs, 'tools', 'compiler'),
+    ];
+    for (const parent of compilerParents) {
+      for (const d of listMatchingSubdirs(parent, 'ti-cgt-armllvm')) {
+        tiarmclangCandidates.push(path.join(d, 'bin', `tiarmclang${exe}`));
+      }
+    }
+  }
+  const tiarmclangPath = firstExisting(tiarmclangCandidates);
+
+  // Prefer CCS-bundled sysconfig_cli, then standalone SysConfig under TI roots
+  const syscfgCliName = isWin ? 'sysconfig_cli.bat' : 'sysconfig_cli.sh';
+  const ccsSyscfgCandidates: string[] = [];
+  for (const ccs of ccsCandidates) {
+    for (const utilsDir of [path.join(ccs, 'ccs', 'utils'), path.join(ccs, 'utils')]) {
+      for (const sd of listMatchingSubdirs(utilsDir, 'sysconfig')) {
+        ccsSyscfgCandidates.push(path.join(sd, syscfgCliName));
+      }
+    }
+  }
+  const sysconfigPath = firstExisting([...ccsSyscfgCandidates, ...syscfgCandidates]);
 
   const sdkPath = firstExisting(sdkCandidates);
 
@@ -120,27 +188,49 @@ export function detectToolchain(): DetectedToolchain {
         : ['/usr/bin/JLinkExe', '/usr/local/bin/JLinkExe', '/opt/SEGGER/JLink/JLinkExe']
     );
 
-  const openocdPath =
-    findExecutableInPath([`openocd${exe}`]) ||
-    firstExisting(
-      isWin
-        ? ['C:\\Program Files\\OpenOCD\\bin\\openocd.exe']
-        : ['/usr/bin/openocd', '/usr/local/bin/openocd', '/opt/homebrew/bin/openocd']
-    );
+  // Strictly detect OpenOCD ONLY under TI directories (e.g. C:\ti) — ignore unrelated PATH installs such as oss-cad-suite
+  const openocdExe = `openocd${exe}`;
+  const openocdCandidates: string[] = [];
+  for (const ccs of ccsCandidates) {
+    for (const sub of [
+      path.join(ccs, 'ccs', 'tools'),
+      path.join(ccs, 'ccs', 'ccs_base'),
+      path.join(ccs, 'ccs', 'utils'),
+      path.join(ccs, 'tools'),
+      path.join(ccs, 'ccs_base'),
+    ]) {
+      const hit = findFileUnder(sub, openocdExe, 4);
+      if (hit) openocdCandidates.push(hit);
+    }
+  }
+  for (const d of openocdSubdirs) {
+    openocdCandidates.push(path.join(d, 'bin', openocdExe));
+    openocdCandidates.push(path.join(d, openocdExe));
+    const hit = findFileUnder(d, openocdExe, 3);
+    if (hit) openocdCandidates.push(hit);
+  }
+  let openocdPath = firstExisting(openocdCandidates);
+  if (!openocdPath) {
+    for (const root of tiRoots) {
+      const hit = findFileUnder(root, openocdExe, 4);
+      if (hit) {
+        openocdPath = hit;
+        break;
+      }
+    }
+  }
 
-  const dslitePath =
-    findExecutableInPath([`DSLite${exe}`]) ||
-    firstExisting(
-      ccsCandidates.map((ccs) =>
-        path.join(ccs, 'ccs', 'ccs_base', 'DebugServer', 'bin', isWin ? 'DSLite.exe' : 'DSLite')
-      )
-    );
+  const dslitePath = firstExisting(
+    ccsCandidates.flatMap((ccs) => [
+      path.join(ccs, 'ccs', 'ccs_base', 'DebugServer', 'bin', isWin ? 'DSLite.exe' : 'DSLite'),
+      path.join(ccs, 'ccs_base', 'DebugServer', 'bin', isWin ? 'DSLite.exe' : 'DSLite'),
+    ])
+  );
 
   const bslCliPath =
-    findExecutableInPath([`MSPM0_BSL_GUI${exe}`, 'mspm0-bsl', 'bsl-scripter']) ||
     firstExisting(
       sdkCandidates.map((sdk) => path.join(sdk, 'tools', 'bsl', 'BSL_GUI_exe', 'MSPM0_BSL_GUI.exe'))
-    );
+    ) || findExecutableInPath([`MSPM0_BSL_GUI${exe}`, 'mspm0-bsl', 'bsl-scripter']);
 
   return {
     platform,
@@ -225,7 +315,10 @@ async function runProcess(
       const text = chunk.toString('utf8');
       stderr += text;
       for (const line of text.split(/\r?\n/)) {
-        if (line.trim()) emit(makeLog('terminal', 'stderr', line, projectId));
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        const isWarn = /\bwarning\s*:/i.test(trimmed) && !/\berror\s*:/i.test(trimmed);
+        emit(makeLog('terminal', isWarn ? 'warning' : 'stderr', line, projectId));
       }
     });
 
@@ -454,7 +547,7 @@ export async function runCcsBuild(
   emit(
     makeLog(
       'output',
-      success ? 'info' : 'stderr',
+      success ? (warnings > 0 ? 'warning' : 'success') : 'error',
       success ? `Build succeeded (${errors} errors, ${warnings} warnings)` : `Build failed with exit code ${res.code}`,
       projectId
     )

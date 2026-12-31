@@ -698,21 +698,39 @@ check_optional_probes() {
     log_warn "SEGGER J-Link (JLinkExe) not found (optional)."
   fi
 
-  local ocd_candidates=(
-    "$(command -v openocd 2>/dev/null || true)"
-    "/usr/bin/openocd"
-    "/usr/local/bin/openocd"
-  )
-  for c in "${ocd_candidates[@]}"; do
-    if [[ -n "${c}" && -x "${c}" ]]; then
-      RESOLVED_OPENOCD="${c}"
-      break
-    fi
-  done
-  if [[ -n "${RESOLVED_OPENOCD}" ]]; then
-    log_ok "OpenOCD: ${RESOLVED_OPENOCD}"
+  # Strictly detect OpenOCD ONLY under TI directories — ignore unrelated PATH installs
+  local ocd_found=""
+  if [[ -n "${RESOLVED_CCS_SUBDIR}" ]]; then
+    for sub in "tools" "ccs_base" "utils"; do
+      if [[ -d "${RESOLVED_CCS_SUBDIR}/${sub}" ]]; then
+        ocd_found="$(find "${RESOLVED_CCS_SUBDIR}/${sub}" -maxdepth 4 -type f -name 'openocd' -executable 2>/dev/null | sort -r | head -n1 || true)"
+        [[ -n "${ocd_found}" ]] && break
+      fi
+    done
+  fi
+  if [[ -z "${ocd_found}" ]]; then
+    local ocd_parent=""
+    [[ -n "${RESOLVED_CCS_ROOT}" ]] && ocd_parent="$(dirname -- "${RESOLVED_CCS_ROOT}")"
+    local ocd_roots=("${ocd_parent}" "${HOME}/ti" "/opt/ti" "/usr/local/ti")
+    local ocd_root od
+    for ocd_root in "${ocd_roots[@]}"; do
+      [[ -n "${ocd_root}" && -d "${ocd_root}" ]] || continue
+      while IFS= read -r od; do
+        for c in "${od}/bin/openocd" "${od}/openocd"; do
+          if [[ -x "${c}" ]]; then
+            ocd_found="${c}"
+            break 2
+          fi
+        done
+      done < <(find "${ocd_root}" -maxdepth 1 -mindepth 1 -type d -iname '*openocd*' 2>/dev/null | sort -r)
+      [[ -n "${ocd_found}" ]] && break
+    done
+  fi
+  if [[ -n "${ocd_found}" ]]; then
+    RESOLVED_OPENOCD="${ocd_found}"
+    log_ok "OpenOCD (TI): ${RESOLVED_OPENOCD}"
   else
-    log_warn "OpenOCD not found (optional)."
+    log_warn "OpenOCD not found under TI directories (optional; system PATH ignored)."
   fi
 
   if [[ -n "${RESOLVED_DSLITE}" ]]; then
