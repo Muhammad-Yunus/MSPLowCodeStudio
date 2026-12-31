@@ -536,7 +536,7 @@ export default function App() {
   };
 
   const handleBuild = async () => {
-    if (!activeProject) return;
+    if (!activeProject || building || flashing) return;
     setBuilding(true);
     setBottomCollapsed(false);
     setBottomTab('terminal');
@@ -560,7 +560,7 @@ export default function App() {
   };
 
   const handleFlash = async () => {
-    if (!activeProject) return;
+    if (!activeProject || building || flashing) return;
     setFlashing(true);
     setBottomCollapsed(false);
     setBottomTab('terminal');
@@ -1059,8 +1059,8 @@ export default function App() {
           <button
             type="button"
             onClick={handleBuild}
-            disabled={building}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[12px] font-medium border border-transparent hover:border-[#d0d7de] hover:bg-white hover:text-[#CC0000] text-[#000000] disabled:opacity-50 whitespace-nowrap cursor-pointer"
+            disabled={building || flashing}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[12px] font-medium border border-transparent hover:border-[#d0d7de] hover:bg-white hover:text-[#CC0000] text-[#000000] disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none whitespace-nowrap cursor-pointer"
           >
             <Hammer className="w-3.5 h-3.5" />
             {building ? 'Building...' : 'Build'}
@@ -1068,8 +1068,8 @@ export default function App() {
           <button
             type="button"
             onClick={handleFlash}
-            disabled={flashing}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[12px] font-medium border border-transparent hover:border-[#CC0000] hover:bg-[#fdecec] hover:text-[#CC0000] text-[#000000] disabled:opacity-50 whitespace-nowrap cursor-pointer"
+            disabled={building || flashing}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[12px] font-medium border border-transparent hover:border-[#CC0000] hover:bg-[#fdecec] hover:text-[#CC0000] text-[#000000] disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none whitespace-nowrap cursor-pointer"
           >
             <ArrowDownCircle className="w-3.5 h-3.5" />
             {flashing ? 'Flashing...' : 'Load & Flash'}
