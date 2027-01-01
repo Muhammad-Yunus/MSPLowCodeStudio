@@ -3,6 +3,7 @@ import { MousePointer2, GitBranch, Activity, Plus, Minus, Trash2, Maximize } fro
 import { DOMAIN_COLORS, getComponentDef, getNodeGeometry, GRID_SIZE, snapToGrid } from '../../shared/catalog.ts';
 import { checkWireCompatibility } from '../../shared/drc.ts';
 import type {
+  BlockDebugInfo,
   DebugSnapshot,
   PortDef,
   SchematicEdge,
@@ -37,6 +38,9 @@ interface SchematicCanvasProps {
   onProbeInspect: (target: { kind: 'node' | 'edge'; label: string; info: string }) => void;
   debugSnapshot?: DebugSnapshot | null;
   debugBreakpoints?: Set<string>;
+  debugBlockInfoById?: Record<string, BlockDebugInfo>;
+  debugShowSteps?: boolean;
+  debugDetailedOverlays?: boolean;
 }
 
 function pointsToSvgString(pts: { x: number; y: number }[]): string {
@@ -62,6 +66,9 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
   onProbeInspect,
   debugSnapshot,
   debugBreakpoints,
+  debugBlockInfoById,
+  debugShowSteps,
+  debugDetailedOverlays,
 }) => {
   const [wireToast, setWireToast] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -853,6 +860,16 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
                 wiringActive={Boolean(wireDraft) || tool === 'wire'}
                 subtitleOverride={callTargetLabel}
                 debugValue={debugSnapshot?.connected ? debugSnapshot.nodeValues[node.id] : undefined}
+                debugStepNumber={debugBlockInfoById?.[node.id]?.stepNumber}
+                debugShowStep={Boolean(debugShowSteps)}
+                debugDetailed={Boolean(debugDetailedOverlays)}
+                debugIsCurrentPc={Boolean(
+                  debugSnapshot?.connected &&
+                    debugSnapshot.pc !== null &&
+                    debugSnapshot.nodeValues[node.id]?.breakpointAddress !== undefined &&
+                    debugSnapshot.pc >= (debugSnapshot.nodeValues[node.id].breakpointAddress ?? 0) &&
+                    debugSnapshot.pc < (debugSnapshot.nodeValues[node.id].breakpointAddress ?? 0) + 0x100
+                )}
                 hasBreakpoint={Boolean(debugBreakpoints?.has(node.id))}
                 portCompatibility={portCompatibility}
                 onMouseDown={handleNodeMouseDown}

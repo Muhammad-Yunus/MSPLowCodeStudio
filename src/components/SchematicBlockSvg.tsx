@@ -210,6 +210,10 @@ interface SchematicBlockProps {
   wiringActive: boolean;
   subtitleOverride?: string;
   debugValue?: DebugNodeValue;
+  debugStepNumber?: number;
+  debugShowStep?: boolean;
+  debugDetailed?: boolean;
+  debugIsCurrentPc?: boolean;
   hasBreakpoint?: boolean;
   portCompatibility?: Record<string, 'compatible' | 'incompatible' | 'source'>;
   onMouseDown: (e: React.MouseEvent, node: SchematicNode) => void;
@@ -225,6 +229,10 @@ export const SchematicBlockSvg: React.FC<SchematicBlockProps> = ({
   wiringActive,
   subtitleOverride,
   debugValue,
+  debugStepNumber,
+  debugShowStep,
+  debugDetailed,
+  debugIsCurrentPc,
   hasBreakpoint,
   portCompatibility,
   onMouseDown,
@@ -564,6 +572,20 @@ export const SchematicBlockSvg: React.FC<SchematicBlockProps> = ({
         );
       })}
 
+      {/* Current Program Counter (PC) execution highlight */}
+      {debugIsCurrentPc && (
+        <rect
+          x={-6}
+          y={-6}
+          width={w + 12}
+          height={h + 12}
+          fill="none"
+          stroke="#d97706"
+          strokeWidth={2.2}
+          pointerEvents="none"
+        />
+      )}
+
       {/* Breakpoint indicator dot (red circle at top-left corner) */}
       {hasBreakpoint && (
         <g pointerEvents="none">
@@ -571,24 +593,90 @@ export const SchematicBlockSvg: React.FC<SchematicBlockProps> = ({
         </g>
       )}
 
-      {/* Live JTAG/SWD Runtime Value Badge (generic for all block types) */}
+      {/* Step-by-step execution order marker shown when Debug view is active */}
+      {debugShowStep && debugStepNumber !== undefined && (() => {
+        const txt = `#${debugStepNumber}`;
+        const tw = Math.max(20, txt.length * 6.5 + 8);
+        const tx = hasBreakpoint ? 9 : 0;
+        const ty = isMinimalPin || isVref || isIsr ? -18 : -17;
+        return (
+          <g pointerEvents="none">
+            <rect
+              x={tx}
+              y={ty}
+              width={tw}
+              height={14}
+              fill={debugIsCurrentPc ? '#d97706' : '#0f172a'}
+              stroke={debugIsCurrentPc ? '#92400e' : '#0f172a'}
+              strokeWidth={0.8}
+            />
+            <text
+              x={tx + tw / 2}
+              y={ty + 10}
+              textAnchor="middle"
+              fontSize={9}
+              fontWeight={700}
+              fill="#ffffff"
+              fontFamily="var(--font-mono)"
+            >
+              {txt}
+            </text>
+          </g>
+        );
+      })()}
+
+      {/* Live JTAG/SWD Runtime Value Overlay (compact single-line or detailed multi-register strip) */}
       {debugValue && debugValue.source !== 'unavailable' && (() => {
+        if (debugDetailed && debugValue.details.length > 0 && !isMinimalPin && !isVref && !isGnd && !isIsr) {
+          const rows = debugValue.details.slice(0, 3);
+          const lineTexts = rows.map((d) => `${d.label}: ${d.text}`);
+          const maxChars = Math.max(...lineTexts.map((t) => t.length), 10);
+          const bw = Math.max(w, Math.min(220, maxChars * 5.8 + 14));
+          const bh = rows.length * 13 + 6;
+          const bx = (w - bw) / 2;
+          const by = h + 4;
+          return (
+            <g pointerEvents="none">
+              <rect
+                x={bx}
+                y={by}
+                width={bw}
+                height={bh}
+                fill="#0f172a"
+                stroke={debugValue.active ? '#1a7f37' : '#334155'}
+                strokeWidth={1}
+              />
+              {rows.map((d, idx) => (
+                <text
+                  key={d.key}
+                  x={bx + 6}
+                  y={by + 12 + idx * 13}
+                  fontSize={8.8}
+                  fill={d.rawValue !== null ? '#f8fafc' : '#94a3b8'}
+                  fontFamily="var(--font-mono)"
+                >
+                  {`${d.label}: ${d.text}`.slice(0, 34)}
+                </text>
+              ))}
+            </g>
+          );
+        }
         const badgeTxt = debugValue.secondaryText
           ? `${debugValue.primaryText} · ${debugValue.secondaryText}`
           : debugValue.primaryText;
         const bw = Math.max(42, badgeTxt.length * 6.2 + 12);
-        const bx = (w - bw) / 2;
-        const by = isMinimalPin || isVref || isIsr ? -20 : -20;
-        const bg = debugValue.active ? '#1a7f37' : '#24292f';
-        const stroke = debugValue.active ? '#116329' : '#000000';
+        const bx = debugShowStep && debugStepNumber !== undefined ? Math.max((w - bw) / 2, 34) : (w - bw) / 2;
+        const by = -18;
+        const bg = debugIsCurrentPc ? '#d97706' : debugValue.active ? '#1a7f37' : '#24292f';
+        const stroke = debugIsCurrentPc ? '#92400e' : debugValue.active ? '#116329' : '#000000';
         return (
           <g pointerEvents="none">
-            <rect x={bx} y={by} width={bw} height={16} fill={bg} stroke={stroke} strokeWidth={1} />
+            <rect x={bx} y={by} width={bw} height={15} fill={bg} stroke={stroke} strokeWidth={1} />
             <text
               x={bx + bw / 2}
-              y={by + 11.2}
+              y={by + 10.6}
               textAnchor="middle"
-              fontSize={9.5}
+              fontSize={9}
               fontWeight={700}
               fill="#ffffff"
               fontFamily="var(--font-mono)"

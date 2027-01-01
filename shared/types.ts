@@ -8,7 +8,7 @@ export type ViewMode = 'node' | 'split' | 'code';
 
 export type SchematicTool = 'select' | 'wire' | 'probe';
 
-export type InspectorTab = 'properties' | 'board';
+export type InspectorTab = 'properties' | 'debug' | 'board';
 
 export type BottomTab = 'output' | 'terminal' | 'problems' | 'telemetry' | 'debug';
 
@@ -442,4 +442,59 @@ export interface DebugControlRequest {
   symbol?: string;
   value?: number;
 }
+
+export type BlockExecutionPhase =
+  | 'hardware'
+  | 'boot_init'
+  | 'init'
+  | 'main_loop'
+  | 'periodic'
+  | 'sub_loop'
+  | 'isr';
+
+export interface BlockDebugVariable {
+  key: string;
+  name: string;
+  kind: 'input' | 'output' | 'local' | 'global' | 'register' | 'state';
+  dataType: string;
+  note?: string;
+}
+
+export interface BlockConnectionInfo {
+  edgeId: string;
+  direction: 'in' | 'out';
+  localPort: string;
+  peerNodeId: string;
+  peerLabel: string;
+  peerPort: string;
+  domain: SignalDomain;
+}
+
+export interface BlockExecutionStep {
+  stepNumber: number;
+  nodeId: string;
+  label: string;
+  type: string;
+  phase: BlockExecutionPhase;
+  regionLabel: string;
+  summary: string;
+  codePreview: string;
+}
+
+export interface BlockDebugInfo {
+  nodeId: string;
+  label: string;
+  type: string;
+  phase: BlockExecutionPhase;
+  phaseLabel: string;
+  regionId?: string;
+  regionLabel?: string;
+  stepNumber?: number;
+  initCode: string;
+  runtimeCode: string;
+  codeSourceFile: 'main.c' | 'ti_msp_dl_config.c' | 'ti_msp_dl_config.h';
+  variables: BlockDebugVariable[];
+  connections: BlockConnectionInfo[];
+}
+
 

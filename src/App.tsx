@@ -103,6 +103,7 @@ import type {
   ViewMode,
 } from '../shared/types.ts';
 import { buildDebugTargetMap } from '../shared/debugMap.ts';
+import { buildBlockDebugAnalysis } from '../shared/blockDebugInfo.ts';
 import { api, connectLogStream } from './lib/api.ts';
 import { SchematicCanvas } from './components/SchematicCanvas.tsx';
 import { CodePreviewPanel } from './components/CodePreviewPanel.tsx';
@@ -112,6 +113,7 @@ import { SettingsModal } from './components/SettingsModal.tsx';
 import { ProjectModal } from './components/ProjectModal.tsx';
 import { LiveTelemetryPanel } from './components/LiveTelemetryPanel.tsx';
 import { DebugWatchPanel } from './components/DebugWatchPanel.tsx';
+import { BlockDebugInspector } from './components/BlockDebugInspector.tsx';
 
 const MENU_ITEMS = ['File', 'Edit', 'View', 'Project', 'Hardware & Probe', 'Tools', 'Window', 'Help'] as const;
 
@@ -284,6 +286,7 @@ export default function App() {
   const [debugElfExists, setDebugElfExists] = useState(false);
   const [debugMapExists, setDebugMapExists] = useState(false);
   const [debugBreakpoints, setDebugBreakpoints] = useState<Set<string>>(new Set());
+  const [debugDetailedOverlays, setDebugDetailedOverlays] = useState(false);
 
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const centerPaneRef = useRef<HTMLDivElement>(null);
@@ -853,6 +856,14 @@ export default function App() {
     return localDebugTargetMap;
   }, [debugServerMap, graph.nodes, localDebugTargetMap]);
 
+  // Complete generic per-block code snippets, local variables, connections, and execution step order
+  const blockDebugAnalysis = useMemo(
+    () => buildBlockDebugAnalysis(graph, activeDebugTargetMap, generatedFiles),
+    [graph, activeDebugTargetMap, generatedFiles]
+  );
+
+  const debugModeActive = bottomTab === 'debug' || inspectorTab === 'debug' || Boolean(debugSnapshot?.connected);
+
   const filteredLogs = useMemo(
     () =>
       logs.filter((l) => {
@@ -1227,10 +1238,11 @@ export default function App() {
           <button
             type="button"
             onClick={() => {
-              if (debugSnapshot?.connected) {
-                setBottomTab('debug');
-                setBottomCollapsed(false);
-              } else {
+              setBottomTab('debug');
+              setBottomCollapsed(false);
+              setInspectorCollapsed(false);
+              setInspectorTab('debug');
+              if (!debugSnapshot?.connected) {
                 handleDebugConnect();
               }
             }}
@@ -1372,7 +1384,9 @@ export default function App() {
                 onChangeTool={setTool}
                 onSelectNode={(id) => {
                   setSelectedNodeId(id);
-                  if (id) setInspectorTab('properties');
+                  if (id) {
+                    setInspectorTab(debugModeActive ? 'debug' : 'properties');
+                  }
                 }}
                 onSelectEdge={(id) => {
                   setSelectedEdgeId(id);
@@ -1390,6 +1404,9 @@ export default function App() {
                 }}
                 debugSnapshot={debugSnapshot}
                 debugBreakpoints={debugBreakpoints}
+                debugBlockInfoById={blockDebugAnalysis.byNodeId}
+                debugShowSteps={debugModeActive && !bottomCollapsed ? true : Boolean(debugSnapshot?.connected || inspectorTab === 'debug')}
+                debugDetailedOverlays={debugDetailedOverlays}
               />
             </div>
           )}
@@ -1453,32 +1470,44 @@ export default function App() {
             <button
               type="button"
               onClick={() => setInspectorTab('properties')}
-              className={`h-full inline-flex items-center gap-1.5 px-2.5 text-[12px] font-medium border-b-2 whitespace-nowrap cursor-pointer ${
+              className={`h-full flex-1 inline-flex items-center justify-center gap-1 px-1.5 text-[11.5px] font-medium border-b-2 whitespace-nowrap cursor-pointer min-w-0 ${
                 inspectorTab === 'properties'
                   ? 'border-[#CC0000] text-[#000000] bg-white'
                   : 'border-transparent text-[#57606a] hover:text-[#000000]'
               }`}
             >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              Properties
+              <SlidersHorizontal className="w-3 h-3 shrink-0" />
+              <span className="truncate">Props</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setInspectorTab('debug')}
+              className={`h-full flex-1 inline-flex items-center justify-center gap-1 px-1.5 text-[11.5px] font-medium border-b-2 whitespace-nowrap cursor-pointer min-w-0 ${
+                inspectorTab === 'debug'
+                  ? 'border-[#CC0000] text-[#000000] bg-white'
+                  : 'border-transparent text-[#57606a] hover:text-[#000000]'
+              }`}
+            >
+              <Bug className="w-3 h-3 shrink-0" />
+              <span className="truncate">Debug</span>
             </button>
             <button
               type="button"
               onClick={() => setInspectorTab('board')}
-              className={`h-full flex-1 inline-flex items-center justify-center gap-1.5 px-2 text-[12px] font-medium border-b-2 whitespace-nowrap cursor-pointer min-w-0 ${
+              className={`h-full flex-1 inline-flex items-center justify-center gap-1 px-1.5 text-[11.5px] font-medium border-b-2 whitespace-nowrap cursor-pointer min-w-0 ${
                 inspectorTab === 'board'
                   ? 'border-[#CC0000] text-[#000000] bg-white'
                   : 'border-transparent text-[#57606a] hover:text-[#000000]'
               }`}
             >
-              <Cpu className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Board View</span>
+              <Cpu className="w-3 h-3 shrink-0" />
+              <span className="truncate">Board</span>
             </button>
             <button
               type="button"
               onClick={() => setInspectorCollapsed(true)}
-              title="Collapse Properties & Board View"
-              aria-label="Collapse Properties and Board View"
+              title="Collapse Properties, Debug & Board View"
+              aria-label="Collapse Properties, Debug and Board View"
               className="h-full px-2 flex items-center justify-center border-l border-[#e8ecf0] text-[#57606a] hover:text-[#CC0000] hover:bg-[#eaeef2] cursor-pointer shrink-0"
             >
               <PanelRightClose className="w-3.5 h-3.5" />
@@ -1497,6 +1526,24 @@ export default function App() {
                 onUpdateNodeParam={handleUpdateNodeParam}
                 onDeleteNode={handleDeleteNode}
                 onDeleteEdge={handleDeleteEdge}
+              />
+            ) : inspectorTab === 'debug' ? (
+              <BlockDebugInspector
+                selectedNodeId={selectedNodeId}
+                blockInfo={selectedNodeId ? blockDebugAnalysis.byNodeId[selectedNodeId] : undefined}
+                descriptor={selectedNodeId ? activeDebugTargetMap.find((d) => d.nodeId === selectedNodeId) : undefined}
+                snapshot={debugSnapshot}
+                connected={Boolean(debugSnapshot?.connected)}
+                hasBreakpoint={Boolean(selectedNodeId && debugBreakpoints.has(selectedNodeId))}
+                onToggleBreakpoint={handleToggleBreakpoint}
+                onControl={handleDebugControl}
+                onSelectNode={(nodeId) => {
+                  setSelectedNodeId(nodeId);
+                  setSelectedEdgeId(null);
+                  setInspectorCollapsed(false);
+                  setInspectorTab('debug');
+                }}
+                onOpenCode={() => setViewMode((m) => (m === 'node' ? 'split' : m))}
               />
             ) : (
               <BoardView
@@ -1623,14 +1670,19 @@ export default function App() {
               polling={debugPolling}
               pollIntervalMs={debugPollIntervalMs}
               targetMap={activeDebugTargetMap}
+              blockInfoById={blockDebugAnalysis.byNodeId}
+              executionSteps={blockDebugAnalysis.executionSteps}
+              selectedNodeId={selectedNodeId}
               snapshot={debugSnapshot}
               symbolCount={debugSymbolCount}
               elfExists={debugElfExists}
               mapExists={debugMapExists}
               breakpoints={debugBreakpoints}
+              detailedOverlays={debugDetailedOverlays}
               error={debugError}
               onChangePollInterval={setDebugPollIntervalMs}
               onTogglePolling={() => setDebugPolling((p) => !p)}
+              onToggleDetailedOverlays={() => setDebugDetailedOverlays((v) => !v)}
               onConnect={handleDebugConnect}
               onDisconnect={handleDebugDisconnect}
               onPollOnce={handleDebugPollOnce}
@@ -1640,7 +1692,7 @@ export default function App() {
                 setSelectedNodeId(nodeId);
                 setSelectedEdgeId(null);
                 setInspectorCollapsed(false);
-                setInspectorTab('properties');
+                setInspectorTab('debug');
               }}
             />
           ) : bottomTab === 'telemetry' ? (
