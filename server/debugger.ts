@@ -583,6 +583,7 @@ async function executeProbeReadBatchOnce(
     const scriptPath = path.join(tmpDir, 'cmd.jlink');
     try {
       const lines = [
+        'ExitOnError 1',
         'device MSPM0G3507',
         'si SWD',
         `speed ${swdKhz}`,
@@ -594,15 +595,20 @@ async function executeProbeReadBatchOnce(
         'qc',
       ];
       fs.writeFileSync(scriptPath, `${lines.join('\n')}\n`, 'utf8');
-      const res = await runQuickCommand(binary, ['-CommandFile', scriptPath], DEFAULT_CMD_TIMEOUT_MS);
+      const res = await runQuickCommand(
+        binary,
+        ['-ExitOnError', '1', '-CommandFile', scriptPath],
+        DEFAULT_CMD_TIMEOUT_MS
+      );
       const combined = `${res.stdout}\n${res.stderr}`.trim();
       const parsed = parseJLinkMemoryOutput(combined);
-      const fatalMatch = /cannot connect to target|no emulators connected|error while identifying|failed to open/i.test(
-        combined
-      );
+      const fatalMatch =
+        /error occurred:|could not connect to the target device|cannot connect to target|no emulators connected|error while identifying|failed to open|could not read cpuid/i.test(
+          combined
+        );
       const failed = res.timedOut || res.code !== 0 || fatalMatch;
       const errLine = failed
-        ? combined.split(/\r?\n/).find((l) => /error|cannot|no emulator|timed out|failed/i.test(l)) ||
+        ? combined.split(/\r?\n/).find((l) => /error|cannot|could not|no emulator|timed out|failed/i.test(l)) ||
           `J-Link exited (${res.code})`
         : undefined;
       return {

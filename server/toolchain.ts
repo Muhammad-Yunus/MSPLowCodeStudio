@@ -332,6 +332,44 @@ function resolveSysconfigFromSettings(settings: SettingsRecord): string {
   return detectToolchain().sysconfigPath;
 }
 
+function quoteCmdArg(arg: string): string {
+  const safe = String(arg).replace(/"/g, '""');
+  return `"${safe}"`;
+}
+
+function detectFlashOutputError(probe: SettingsRecord['defaultProbe'], output: string): string | null {
+  const patterns: RegExp[] =
+    probe === 'jlink'
+      ? [
+          /error occurred:\s*.+/i,
+          /could not connect to the target device/i,
+          /cannot connect to target/i,
+          /no emulators connected/i,
+          /failed to open/i,
+          /could not read cpuid/i,
+          /downloading failed|verification failed|programming failed/i,
+          /target voltage too low|vtarget\s*=\s*0\.0/i,
+          /unknown device|unsupported device/i,
+        ]
+      : probe === 'openocd' || probe === 'cmsis_dap' || probe === 'stlink'
+        ? [
+            /\*\*\s*(?:Programming|Verify)\s+Failed\s*\*\*/i,
+            /unable to open|no device found|can't find .*\.cfg|libusb_open\(\) failed/i,
+            /\bError:\s*.+/i,
+          ]
+        : probe === 'xds110'
+          ? [/\bError:\s*.+/i, /failed to connect|target is held in reset/i]
+          : [/\berror\b/i];
+
+  const lines = output.split(/\r?\n/);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    if (patterns.some((re) => re.test(trimmed))) return trimmed;
+  }
+  return null;
+}
+
 async function runProcess(
   command: string,
   args: string[],
@@ -340,20 +378,34 @@ async function runProcess(
   emit: LogEmitter
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   emit(makeLog('terminal', 'command', `$ ${command} ${args.join(' ')}`, projectId));
+  const isWinBatch = os.platform() === 'win32' && /\.(bat|cmd)$/i.test(command);
+  const spawnCmd = isWinBatch ? process.env.COMSPEC || 'cmd.exe' : command;
+  const spawnArgs = isWinBatch
+    ? ['/d', '/s', '/c', `"${[command, ...args].map(quoteCmdArg).join(' ')}"`]
+    : args;
+
   return new Promise((resolve) => {
     let stdout = '';
     let stderr = '';
+    let settled = false;
+    const finish = (result: { code: number; stdout: string; stderr: string }) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+
     let child;
     try {
-      child = spawn(command, args, {
+      child = spawn(spawnCmd, spawnArgs, {
         cwd,
         shell: false,
         windowsHide: true,
+        windowsVerbatimArguments: isWinBatch,
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       emit(makeLog('terminal', 'error', message, projectId));
-      resolve({ code: -1, stdout: '', stderr: message });
+      finish({ code: -1, stdout: '', stderr: message });
       return;
     }
 
@@ -379,11 +431,11 @@ async function runProcess(
     child.on('error', (err) => {
       stderr += err.message;
       emit(makeLog('terminal', 'error', `Process launch error: ${err.message}`, projectId));
-      resolve({ code: -1, stdout, stderr });
+      finish({ code: -1, stdout, stderr });
     });
 
     child.on('close', (code) => {
-      resolve({ code: code ?? -1, stdout, stderr });
+      finish({ code: code ?? -1, stdout, stderr });
     });
   });
 }
@@ -473,6 +525,15 @@ export async function runSysConfigValidation(
   const parsed = parseCompilerProblems(combined);
   const conflicts = parsed.filter((p) => p.severity === 'error');
   const warnings = parsed.filter((p) => p.severity === 'warning');
+  if (res.code !== 0 && conflicts.length === 0) {
+    conflicts.push({
+      id: 'syscfg-exec-failed',
+      severity: 'error',
+      source: 'sysconfig',
+      file: 'project.syscfg',
+      message: combined || `SysConfig CLI exited with code ${res.code}.`,
+    });
+  }
 
   return {
     success: res.code === 0 && conflicts.length === 0,
@@ -730,13 +791,14 @@ export async function runProbeFlash(
       emit(makeLog('output', 'error', `[1/2] Failed: ${msg}`, projectId));
       return { success: false, probe, command: 'JLinkExe', rawOutput: msg, missingTool: 'JLinkExe' };
     }
+    const swdKhz = Math.min(12000, Math.max(100, Math.round(Number(settings.swdClockKhz) || 4000)));
     const scriptPath = path.join(projectDir, 'build', 'flash.jlink');
     fs.writeFileSync(
       scriptPath,
-      `device MSPM0G3507\nsi SWD\nspeed ${settings.swdClockKhz}\nconnect\nloadfile "${firmwarePath}"\nr\ng\nqc\n`,
+      `ExitOnError 1\ndevice MSPM0G3507\nsi SWD\nspeed ${swdKhz}\nconnect\nloadfile "${firmwarePath}"\nr\ng\nqc\n`,
       'utf8'
     );
-    args = ['-CommandFile', scriptPath];
+    args = ['-ExitOnError', '1', '-CommandFile', scriptPath];
   } else if (probe === 'openocd' || probe === 'cmsis_dap' || probe === 'stlink') {
     binary = settings.openocdPath || detected.openocdPath;
     if (!binary) {
@@ -787,24 +849,40 @@ export async function runProbeFlash(
   emit(makeLog('output', 'success', `[1/2] Probe & firmware ready (${formatDuration(Date.now() - flashStart)}).`, projectId));
 
   const step2Start = Date.now();
-  emit(makeLog('output', 'info', `[2/2] Flashing target ${MCU_INFO.partNumber} via ${probe} (${settings.swdClockKhz} kHz)...`, projectId));
+  const swdKhzDisplay = Math.min(12000, Math.max(100, Math.round(Number(settings.swdClockKhz) || 4000)));
+  emit(makeLog('output', 'info', `[2/2] Flashing target ${MCU_INFO.partNumber} via ${probe} (${swdKhzDisplay} kHz)...`, projectId));
   const res = await runProcess(binary, args, projectDir, projectId, emit);
-  const flashOk = res.code === 0;
+  const combined = `${res.stdout}\n${res.stderr}`.trim();
+  const outputError = detectFlashOutputError(probe, combined);
+  const flashOk = res.code === 0 && !outputError;
+  const failDetail = outputError
+    ? ` — ${outputError}`
+    : '';
   emit(
     makeLog(
       'output',
       flashOk ? 'success' : 'error',
       flashOk
         ? `[2/2] Flash succeeded via ${probe} (${formatDuration(Date.now() - step2Start)}).`
-        : `[2/2] Flash failed via ${probe} (exit=${res.code}, ${formatDuration(Date.now() - step2Start)}).`,
+        : `[2/2] Flash failed via ${probe} (exit=${res.code}, ${formatDuration(Date.now() - step2Start)})${failDetail}`,
       projectId
     )
   );
+  if (!flashOk && probe === 'jlink' && /could not connect|cannot connect|cpuid|ahb rom|vtarget/i.test(combined)) {
+    emit(
+      makeLog(
+        'output',
+        'warning',
+        'Hint: Check SWDIO/SWCLK/nRST/GND & 3.3V power, lower SWD Clock to 100–500 kHz in Settings, or power-cycle / run BSL factory reset if the target is locked.',
+        projectId
+      )
+    );
+  }
   return {
     success: flashOk,
     probe,
     command: `${binary} ${args.join(' ')}`,
-    rawOutput: `${res.stdout}\n${res.stderr}`.trim(),
+    rawOutput: combined,
   };
 }
 
