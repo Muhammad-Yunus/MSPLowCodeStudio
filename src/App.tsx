@@ -1182,12 +1182,14 @@ export default function App() {
         </div>
 
         {/* Center: EXACTLY 3 segmented buttons */}
-        <div className="flex items-center border border-[#d0d7de] bg-[#eef1f5] shrink-0">
+        <div className="flex items-center shrink-0">
           <button
             type="button"
             onClick={() => setViewMode('node')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1 text-[12px] font-medium border-r border-[#d0d7de] whitespace-nowrap cursor-pointer ${
-              viewMode === 'node' ? 'bg-[#000000] text-white' : 'text-[#57606a] hover:text-[#000000]'
+            className={`relative inline-flex items-center gap-1.5 px-3 py-1 text-[12px] font-medium border whitespace-nowrap cursor-pointer ${
+              viewMode === 'node'
+                ? 'z-10 bg-[#CC0000] border-[#CC0000] text-white'
+                : 'bg-[#eef1f5] border-[#d0d7de] text-[#57606a] hover:z-20 hover:border-[#CC0000] hover:text-[#CC0000] hover:bg-[#fdecec]'
             }`}
           >
             <Network className="w-3.5 h-3.5" />
@@ -1196,8 +1198,10 @@ export default function App() {
           <button
             type="button"
             onClick={() => setViewMode('split')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1 text-[12px] font-medium border-r border-[#d0d7de] whitespace-nowrap cursor-pointer ${
-              viewMode === 'split' ? 'bg-[#000000] text-white' : 'text-[#57606a] hover:text-[#000000]'
+            className={`relative -ml-px inline-flex items-center gap-1.5 px-3 py-1 text-[12px] font-medium border whitespace-nowrap cursor-pointer ${
+              viewMode === 'split'
+                ? 'z-10 bg-[#CC0000] border-[#CC0000] text-white'
+                : 'bg-[#eef1f5] border-[#d0d7de] text-[#57606a] hover:z-20 hover:border-[#CC0000] hover:text-[#CC0000] hover:bg-[#fdecec]'
             }`}
           >
             <Columns2 className="w-3.5 h-3.5" />
@@ -1206,8 +1210,10 @@ export default function App() {
           <button
             type="button"
             onClick={() => setViewMode('code')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1 text-[12px] font-medium whitespace-nowrap cursor-pointer ${
-              viewMode === 'code' ? 'bg-[#000000] text-white' : 'text-[#57606a] hover:text-[#000000]'
+            className={`relative -ml-px inline-flex items-center gap-1.5 px-3 py-1 text-[12px] font-medium border whitespace-nowrap cursor-pointer ${
+              viewMode === 'code'
+                ? 'z-10 bg-[#CC0000] border-[#CC0000] text-white'
+                : 'bg-[#eef1f5] border-[#d0d7de] text-[#57606a] hover:z-20 hover:border-[#CC0000] hover:text-[#CC0000] hover:bg-[#fdecec]'
             }`}
           >
             <Code2 className="w-3.5 h-3.5" />
