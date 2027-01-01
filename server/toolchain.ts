@@ -658,9 +658,11 @@ export async function runCcsBuild(
 
   // Step 2: Run SysConfig validation if available
   const step2Start = Date.now();
+  const syscfgProblems: ProblemEntry[] = [];
   if (syscfgCli) {
     emit(makeLog('output', 'info', '[2/4] Running TI SysConfig pin & peripheral validation...', projectId));
     const syscfgRes = await runSysConfigValidation(settings, projectId, projectDir, emit);
+    syscfgProblems.push(...syscfgRes.conflicts, ...syscfgRes.warnings);
     const syscfgStream: LogMessage['stream'] = !syscfgRes.success
       ? 'error'
       : syscfgRes.warnings.length > 0
@@ -683,18 +685,25 @@ export async function runCcsBuild(
   emit(makeLog('output', 'info', `[3/4] Compiling & linking firmware for ${MCU_INFO.partNumber} (tiarmclang)...`, projectId));
   const res = await runProcess(clang, args, projectDir, projectId, emit);
   const combined = `${res.stdout}\n${res.stderr}`.trim();
-  const problems = parseCompilerProblems(combined);
-  const errors = problems.filter((p) => p.severity === 'error').length || (res.code === 0 ? 0 : 1);
-  const warnings = problems.filter((p) => p.severity === 'warning').length;
-  const success = res.code === 0;
+  const compileProblems = parseCompilerProblems(combined);
+  const compileErrors = compileProblems.filter((p) => p.severity === 'error').length || (res.code === 0 ? 0 : 1);
+  const compileWarnings = compileProblems.filter((p) => p.severity === 'warning').length;
+  const compileSuccess = res.code === 0;
   emit(
     makeLog(
       'output',
-      success ? (warnings > 0 ? 'warning' : 'success') : 'error',
-      `[3/4] Compile & link ${success ? 'finished' : 'failed'} (${formatDuration(Date.now() - step3Start)}, exit=${res.code}) — ${errors} errors, ${warnings} warnings.`,
+      compileSuccess ? (compileWarnings > 0 ? 'warning' : 'success') : 'error',
+      `[3/4] Compile & link ${compileSuccess ? 'finished' : 'failed'} (${formatDuration(Date.now() - step3Start)}, exit=${res.code}) — ${compileErrors} errors, ${compileWarnings} warnings.`,
       projectId
     )
   );
+
+  const syscfgErrors = syscfgProblems.filter((p) => p.severity === 'error').length;
+  const syscfgWarnings = syscfgProblems.filter((p) => p.severity === 'warning').length;
+  const problems = [...syscfgProblems, ...compileProblems];
+  const errors = syscfgErrors + compileErrors;
+  const warnings = syscfgWarnings + compileWarnings;
+  const success = compileSuccess;
 
   // Step 4: Generate Intel HEX & parse memory map
   const step4Start = Date.now();
@@ -740,16 +749,17 @@ export async function runCcsBuild(
   }
 
   const totalDur = formatDuration(Date.now() - buildStart);
-  emit(
-    makeLog(
-      'output',
-      success ? (warnings > 0 ? 'warning' : 'success') : 'error',
-      success
-        ? `Build succeeded (${errors} errors, ${warnings} warnings) in ${totalDur}`
-        : `Build failed with exit code ${res.code} in ${totalDur}`,
-      projectId
-    )
-  );
+  const summaryStream: LogMessage['stream'] = !compileSuccess
+    ? 'error'
+    : errors > 0 || warnings > 0
+      ? 'warning'
+      : 'success';
+  const summaryMsg = !compileSuccess
+    ? `Build failed with exit code ${res.code} (${errors} errors, ${warnings} warnings) in ${totalDur}`
+    : syscfgErrors > 0
+      ? `Build compiled with ${syscfgErrors} SysConfig error(s) (${errors} errors, ${warnings} warnings) in ${totalDur}`
+      : `Build succeeded (${errors} errors, ${warnings} warnings) in ${totalDur}`;
+  emit(makeLog('output', summaryStream, summaryMsg, projectId));
 
   return {
     success,

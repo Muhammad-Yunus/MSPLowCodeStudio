@@ -1826,15 +1826,15 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
           if (body.includes(`${uId}_INST`) && body.includes('DL_UART_')) continue;
           if (outInfo.isString) {
             outLines.push(`${innerIndent}/* Wire sink: ${custom.label}.${out.name} -> ${dst.label}.data (string) */`);
-            outLines.push(
-              `${innerIndent}for (uint32_t _i = 0U; _i < ${outInfo.bufLen}U && ${outVar}[_i] != '\\0'; _i++) { DL_UART_Main_transmitDataBlocking(${uId}_INST, (uint8_t)${outVar}[_i]); }`
-            );
+            outLines.push(`${innerIndent}for (uint32_t _i = 0U; _i < ${outInfo.bufLen}U && ${outVar}[_i] != '\\0'; _i++) {`);
+            outLines.push(`${innerIndent}    DL_UART_Main_transmitDataBlocking(${uId}_INST, (uint8_t)${outVar}[_i]);`);
+            outLines.push(`${innerIndent}}`);
             propagated = true;
           } else if (!outInfo.isVoidPtr && !outInfo.isCustom && isArray) {
             outLines.push(`${innerIndent}/* Wire sink: ${custom.label}.${out.name} -> ${dst.label}.data (array) */`);
-            outLines.push(
-              `${innerIndent}for (uint32_t _i = 0U; _i < ${outInfo.bufLen}U; _i++) { DL_UART_Main_transmitDataBlocking(${uId}_INST, (uint8_t)${outVar}[_i]); }`
-            );
+            outLines.push(`${innerIndent}for (uint32_t _i = 0U; _i < ${outInfo.bufLen}U; _i++) {`);
+            outLines.push(`${innerIndent}    DL_UART_Main_transmitDataBlocking(${uId}_INST, (uint8_t)${outVar}[_i]);`);
+            outLines.push(`${innerIndent}}`);
             propagated = true;
           } else if (!outInfo.isVoidPtr && !outInfo.isCustom) {
             outLines.push(`${innerIndent}/* Wire sink: ${custom.label}.${out.name} -> ${dst.label}.data */`);
@@ -2081,7 +2081,7 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
     `SYSCTL.clockTreeEn = true;`,
     `SYSCTL.forceDefaultClkConfig = true;`,
     `SYSCTL.MCLKSource = "${usePll ? 'HSCLK' : 'SYSOSC'}";`,
-    ...(usePll ? [`SYSCTL.HSCLKSource = "SYSPLL";`] : []),
+    ...(usePll ? [`SYSCTL.HSCLKSource = "SYSPLLCLK2X";`] : []),
     ``,
   ];
   if (pinNodes.length > 0) {

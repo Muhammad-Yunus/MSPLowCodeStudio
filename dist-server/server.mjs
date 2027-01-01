@@ -4757,15 +4757,15 @@ function generateProjectCode(projectName, graph) {
           if (body.includes(`${uId}_INST`) && body.includes("DL_UART_")) continue;
           if (outInfo.isString) {
             outLines.push(`${innerIndent}/* Wire sink: ${custom.label}.${out.name} -> ${dst.label}.data (string) */`);
-            outLines.push(
-              `${innerIndent}for (uint32_t _i = 0U; _i < ${outInfo.bufLen}U && ${outVar}[_i] != '\\0'; _i++) { DL_UART_Main_transmitDataBlocking(${uId}_INST, (uint8_t)${outVar}[_i]); }`
-            );
+            outLines.push(`${innerIndent}for (uint32_t _i = 0U; _i < ${outInfo.bufLen}U && ${outVar}[_i] != '\\0'; _i++) {`);
+            outLines.push(`${innerIndent}    DL_UART_Main_transmitDataBlocking(${uId}_INST, (uint8_t)${outVar}[_i]);`);
+            outLines.push(`${innerIndent}}`);
             propagated = true;
           } else if (!outInfo.isVoidPtr && !outInfo.isCustom && isArray) {
             outLines.push(`${innerIndent}/* Wire sink: ${custom.label}.${out.name} -> ${dst.label}.data (array) */`);
-            outLines.push(
-              `${innerIndent}for (uint32_t _i = 0U; _i < ${outInfo.bufLen}U; _i++) { DL_UART_Main_transmitDataBlocking(${uId}_INST, (uint8_t)${outVar}[_i]); }`
-            );
+            outLines.push(`${innerIndent}for (uint32_t _i = 0U; _i < ${outInfo.bufLen}U; _i++) {`);
+            outLines.push(`${innerIndent}    DL_UART_Main_transmitDataBlocking(${uId}_INST, (uint8_t)${outVar}[_i]);`);
+            outLines.push(`${innerIndent}}`);
             propagated = true;
           } else if (!outInfo.isVoidPtr && !outInfo.isCustom) {
             outLines.push(`${innerIndent}/* Wire sink: ${custom.label}.${out.name} -> ${dst.label}.data */`);
@@ -4994,7 +4994,7 @@ function generateProjectCode(projectName, graph) {
     `SYSCTL.clockTreeEn = true;`,
     `SYSCTL.forceDefaultClkConfig = true;`,
     `SYSCTL.MCLKSource = "${usePll ? "HSCLK" : "SYSOSC"}";`,
-    ...usePll ? [`SYSCTL.HSCLKSource = "SYSPLL";`] : [],
+    ...usePll ? [`SYSCTL.HSCLKSource = "SYSPLLCLK2X";`] : [],
     ``
   ];
   if (pinNodes.length > 0) {
@@ -5894,9 +5894,11 @@ async function runCcsBuild(settings2, projectId, projectDir, emit) {
   emit(makeLog("output", "stdout", `  sysconfig: ${syscfgCli || "not configured"}`, projectId));
   emit(makeLog("output", "success", `[1/4] Toolchain & SDK ready (${formatDuration(Date.now() - step1Start)}).`, projectId));
   const step2Start = Date.now();
+  const syscfgProblems = [];
   if (syscfgCli) {
     emit(makeLog("output", "info", "[2/4] Running TI SysConfig pin & peripheral validation...", projectId));
     const syscfgRes = await runSysConfigValidation(settings2, projectId, projectDir, emit);
+    syscfgProblems.push(...syscfgRes.conflicts, ...syscfgRes.warnings);
     const syscfgStream = !syscfgRes.success ? "error" : syscfgRes.warnings.length > 0 ? "warning" : "success";
     emit(
       makeLog(
@@ -5914,18 +5916,24 @@ async function runCcsBuild(settings2, projectId, projectDir, emit) {
   const res = await runProcess(clang, args, projectDir, projectId, emit);
   const combined = `${res.stdout}
 ${res.stderr}`.trim();
-  const problems = parseCompilerProblems(combined);
-  const errors = problems.filter((p) => p.severity === "error").length || (res.code === 0 ? 0 : 1);
-  const warnings = problems.filter((p) => p.severity === "warning").length;
-  const success = res.code === 0;
+  const compileProblems = parseCompilerProblems(combined);
+  const compileErrors = compileProblems.filter((p) => p.severity === "error").length || (res.code === 0 ? 0 : 1);
+  const compileWarnings = compileProblems.filter((p) => p.severity === "warning").length;
+  const compileSuccess = res.code === 0;
   emit(
     makeLog(
       "output",
-      success ? warnings > 0 ? "warning" : "success" : "error",
-      `[3/4] Compile & link ${success ? "finished" : "failed"} (${formatDuration(Date.now() - step3Start)}, exit=${res.code}) \u2014 ${errors} errors, ${warnings} warnings.`,
+      compileSuccess ? compileWarnings > 0 ? "warning" : "success" : "error",
+      `[3/4] Compile & link ${compileSuccess ? "finished" : "failed"} (${formatDuration(Date.now() - step3Start)}, exit=${res.code}) \u2014 ${compileErrors} errors, ${compileWarnings} warnings.`,
       projectId
     )
   );
+  const syscfgErrors = syscfgProblems.filter((p) => p.severity === "error").length;
+  const syscfgWarnings = syscfgProblems.filter((p) => p.severity === "warning").length;
+  const problems = [...syscfgProblems, ...compileProblems];
+  const errors = syscfgErrors + compileErrors;
+  const warnings = syscfgWarnings + compileWarnings;
+  const success = compileSuccess;
   const step4Start = Date.now();
   let producedHex = null;
   const mem = parseMemoryMap(mapPath);
@@ -5967,14 +5975,9 @@ ${res.stderr}`.trim();
     emit(makeLog("output", "warning", "[4/4] Skipped HEX generation due to compile/link failure.", projectId));
   }
   const totalDur = formatDuration(Date.now() - buildStart);
-  emit(
-    makeLog(
-      "output",
-      success ? warnings > 0 ? "warning" : "success" : "error",
-      success ? `Build succeeded (${errors} errors, ${warnings} warnings) in ${totalDur}` : `Build failed with exit code ${res.code} in ${totalDur}`,
-      projectId
-    )
-  );
+  const summaryStream = !compileSuccess ? "error" : errors > 0 || warnings > 0 ? "warning" : "success";
+  const summaryMsg = !compileSuccess ? `Build failed with exit code ${res.code} (${errors} errors, ${warnings} warnings) in ${totalDur}` : syscfgErrors > 0 ? `Build compiled with ${syscfgErrors} SysConfig error(s) (${errors} errors, ${warnings} warnings) in ${totalDur}` : `Build succeeded (${errors} errors, ${warnings} warnings) in ${totalDur}`;
+  emit(makeLog("output", summaryStream, summaryMsg, projectId));
   return {
     success,
     metrics: {
