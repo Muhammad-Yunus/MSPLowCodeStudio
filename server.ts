@@ -690,7 +690,7 @@ app.post('/api/projects/:id/debug/control', async (req, res) => {
   }
 });
 
-app.post('/api/projects/:id/debug/breakpoints', (req, res) => {
+app.post('/api/projects/:id/debug/breakpoints', async (req, res) => {
   const parsed = debugBreakpointSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Invalid breakpoint payload' });
@@ -703,8 +703,16 @@ app.post('/api/projects/:id/debug/breakpoints', (req, res) => {
       return;
     }
     const settings = getSettingsRow();
-    const activeBreakpoints = toggleDebugBreakpoint(project.id, parsed.data.nodeId, settings.defaultProbe);
-    res.json({ activeBreakpoints });
+    const graph = loadProjectGraph(project.id);
+    const result = await toggleDebugBreakpoint(
+      project.id,
+      project.workspacePath,
+      graph,
+      settings,
+      parsed.data.nodeId,
+      broadcastLog
+    );
+    res.json(result);
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Breakpoint toggle error' });
   }

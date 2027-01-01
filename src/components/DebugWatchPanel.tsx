@@ -23,6 +23,7 @@ import type {
   BlockExecutionPhase,
   BlockExecutionStep,
   DebugControlRequest,
+  DebugReadinessReport,
   DebugSnapshot,
   NodeDebugDescriptor,
   ProbeType,
@@ -50,6 +51,7 @@ interface DebugWatchPanelProps {
   executionSteps: BlockExecutionStep[];
   selectedNodeId: string | null;
   snapshot: DebugSnapshot | null;
+  readiness?: DebugReadinessReport | null;
   symbolCount: number;
   elfExists: boolean;
   mapExists: boolean;
@@ -78,6 +80,7 @@ export const DebugWatchPanel: React.FC<DebugWatchPanelProps> = ({
   executionSteps,
   selectedNodeId,
   snapshot,
+  readiness,
   symbolCount,
   elfExists,
   mapExists,
@@ -96,6 +99,7 @@ export const DebugWatchPanel: React.FC<DebugWatchPanelProps> = ({
 }) => {
   const [viewMode, setViewMode] = useState<DebugViewMode>('blocks');
   const [expanded, setExpanded] = useState(false);
+  const [showReadiness, setShowReadiness] = useState(false);
   const [filterText, setFilterText] = useState('');
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const [editVal, setEditVal] = useState('');
@@ -266,10 +270,26 @@ export const DebugWatchPanel: React.FC<DebugWatchPanelProps> = ({
           </select>
 
           <span className="text-[10.5px] font-mono text-[#57606a] ml-1 tabular-nums">
-            {probe.toUpperCase()} · {connected ? snapshot?.cpuState || 'CONNECTED' : 'DETACHED'}
+            {probe.toUpperCase()} · {connected ? (snapshot?.stale ? 'STALE' : snapshot?.cpuState || 'CONNECTED') : 'DETACHED'}
             {connected && snapshot?.pc !== null && snapshot?.pc !== undefined ? ` · PC ${formatHex32(snapshot.pc)}` : ''}
+            {connected && snapshot?.latencyMs !== undefined ? ` · ${snapshot.latencyMs}ms` : ''}
             {` · ${symbolCount} sym${elfExists || mapExists ? '' : ' (build for SRAM)'}`}
           </span>
+
+          {readiness && (
+            <button
+              type="button"
+              onClick={() => setShowReadiness((v) => !v)}
+              title="Inspect host toolchain & SWD/JTAG readiness"
+              className={`h-6 px-2 text-[10.5px] font-medium border cursor-pointer whitespace-nowrap ${
+                readiness.ready
+                  ? 'border-[#1a7f37] bg-[#dafbe1] text-[#116329]'
+                  : 'border-[#d4a72c] bg-[#fff8c5] text-[#7a5200]'
+              }`}
+            >
+              {readiness.ready ? 'Probe Ready' : `Setup (${readiness.issues.length})`}
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -346,6 +366,41 @@ export const DebugWatchPanel: React.FC<DebugWatchPanelProps> = ({
       {error && (
         <div className="px-3 py-1 bg-[#fff8c5] border-b border-[#d4a72c] text-[11px] text-[#7a5200] font-mono shrink-0">
           {error}
+        </div>
+      )}
+
+      {/* Actionable Toolchain / Probe Readiness Drawer */}
+      {showReadiness && readiness && (
+        <div className="px-3 py-2 bg-[#fbfcfd] border-b border-[#d0d7de] text-[11px] shrink-0 space-y-1">
+          <div className="flex flex-wrap gap-x-4 gap-y-0.5 font-mono text-[10.5px] tabular-nums">
+            <span className={readiness.probeBinaryFound ? 'text-[#116329]' : 'text-[#cf222e]'}>
+              Probe ({readiness.probe}): {readiness.probeBinaryFound ? 'OK' : 'MISSING'}
+            </span>
+            {(readiness.probe === 'openocd' || readiness.probe === 'cmsis_dap' || readiness.probe === 'stlink') && (
+              <span className={readiness.targetCfgFound ? 'text-[#116329]' : 'text-[#cf222e]'}>
+                Target cfg ({readiness.targetCfg}): {readiness.targetCfgFound ? 'OK' : 'MISSING'}
+              </span>
+            )}
+            <span className={readiness.nmFound ? 'text-[#116329]' : 'text-[#7a5200]'}>
+              Symbol reader (nm): {readiness.nmFound ? 'OK' : 'fallback .map'}
+            </span>
+            <span className={readiness.elfExists || readiness.mapExists ? 'text-[#116329]' : 'text-[#7a5200]'}>
+              Build ELF/MAP: {readiness.elfExists || readiness.mapExists ? 'OK' : 'not built'}
+            </span>
+            <span className="text-[#57606a]">SWD: {readiness.swdClockKhz} kHz</span>
+          </div>
+          {readiness.issues.length > 0 && (
+            <ul className="text-[10.5px] text-[#7a5200] list-disc pl-4 space-y-0.5">
+              {readiness.issues.map((iss, i) => (
+                <li key={i}>{iss}</li>
+              ))}
+            </ul>
+          )}
+          {readiness.setupHints.length > 0 && (
+            <div className="text-[10.5px] text-[#424a53]">
+              {readiness.setupHints.join(' · ')} Run <code className="font-mono bg-[#eaeef2] px-1">npm run check:debug</code> locally to verify.
+            </div>
+          )}
         </div>
       )}
 

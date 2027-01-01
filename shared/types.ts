@@ -410,6 +410,8 @@ export interface DebugSnapshot {
   edgeStates: Record<string, DebugEdgeState>;
   regionStates: Record<string, DebugRegionState>;
   rawReads: Record<string, number>;
+  stale?: boolean;
+  latencyMs?: number;
   error?: string;
 }
 
@@ -418,6 +420,24 @@ export interface DebugSymbolEntry {
   address: number;
   size: number;
   section?: string;
+}
+
+export interface DebugReadinessReport {
+  ready: boolean;
+  platform: string;
+  probe: ProbeType;
+  probeBinary: string;
+  probeBinaryFound: boolean;
+  scriptsDir: string;
+  targetCfg: string;
+  targetCfgFound: boolean;
+  nmBinary: string;
+  nmFound: boolean;
+  elfExists: boolean;
+  mapExists: boolean;
+  swdClockKhz: number;
+  issues: string[];
+  setupHints: string[];
 }
 
 export interface DebugStatusResponse {
@@ -432,6 +452,8 @@ export interface DebugStatusResponse {
   targetMap: NodeDebugDescriptor[];
   lastSnapshot: DebugSnapshot | null;
   activeBreakpoints: string[]; // nodeIds
+  consecutiveErrors?: number;
+  readiness?: DebugReadinessReport;
   error?: string;
   missingTool?: string;
 }

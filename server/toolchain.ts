@@ -183,13 +183,22 @@ export function detectToolchain(): DetectedToolchain {
 
   const sdkPath = firstExisting(sdkCandidates);
 
+  const jlinkCandidates: string[] = [];
+  if (isWin) {
+    for (const seggerRoot of ['C:\\Program Files\\SEGGER', 'C:\\Program Files (x86)\\SEGGER']) {
+      for (const d of listMatchingSubdirs(seggerRoot, 'JLink')) {
+        jlinkCandidates.push(path.join(d, 'JLink.exe'));
+      }
+    }
+  } else {
+    for (const d of listMatchingSubdirs('/opt/SEGGER', 'JLink')) {
+      jlinkCandidates.push(path.join(d, 'JLinkExe'));
+    }
+    jlinkCandidates.push('/usr/bin/JLinkExe', '/usr/local/bin/JLinkExe');
+  }
   const jlinkPath =
     findExecutableInPath(isWin ? ['JLink.exe'] : ['JLinkExe']) ||
-    firstExisting(
-      isWin
-        ? ['C:\\Program Files\\SEGGER\\JLink\\JLink.exe', 'C:\\Program Files (x86)\\SEGGER\\JLink\\JLink.exe']
-        : ['/usr/bin/JLinkExe', '/usr/local/bin/JLinkExe', '/opt/SEGGER/JLink/JLinkExe']
-    );
+    firstExisting(jlinkCandidates);
 
   // Strictly detect OpenOCD ONLY under TI directories (e.g. C:\ti) — ignore unrelated PATH installs such as oss-cad-suite
   const openocdExe = `openocd${exe}`;
@@ -256,6 +265,48 @@ export function detectToolchain(): DetectedToolchain {
       bslCli: Boolean(bslCliPath),
     },
   };
+}
+
+/**
+ * Resolves OpenOCD's scripts directory and verifies MSPM0 target configuration file
+ * so OpenOCD works reliably even when installed outside standard OS paths.
+ */
+export function resolveOpenOcdScriptsDir(binary: string): {
+  scriptsDir: string;
+  targetCfg: string;
+  targetCfgFound: boolean;
+} {
+  if (!binary) {
+    return { scriptsDir: '', targetCfg: 'target/ti_mspm0.cfg', targetCfgFound: false };
+  }
+  const binDir = path.dirname(binary);
+  const parent = path.dirname(binDir);
+  const candidates = [
+    path.join(parent, 'share', 'openocd', 'scripts'),
+    path.join(parent, 'openocd', 'scripts'),
+    path.join(parent, 'scripts'),
+    path.join(binDir, 'scripts'),
+    '/usr/share/openocd/scripts',
+    '/usr/local/share/openocd/scripts',
+  ];
+
+  let scriptsDir = '';
+  for (const dir of candidates) {
+    if (fs.existsSync(path.join(dir, 'interface'))) {
+      scriptsDir = dir;
+      break;
+    }
+  }
+  if (!scriptsDir) {
+    return { scriptsDir: '', targetCfg: 'target/ti_mspm0.cfg', targetCfgFound: false };
+  }
+
+  for (const cfg of ['target/ti_mspm0.cfg', 'target/ti_mspm0l.cfg']) {
+    if (fs.existsSync(path.join(scriptsDir, cfg))) {
+      return { scriptsDir, targetCfg: cfg, targetCfgFound: true };
+    }
+  }
+  return { scriptsDir, targetCfg: 'target/ti_mspm0.cfg', targetCfgFound: false };
 }
 
 function resolveTiarmclangFromSettings(settings: SettingsRecord): string {
@@ -694,13 +745,15 @@ export async function runProbeFlash(
       return { success: false, probe, command: 'openocd', rawOutput: msg, missingTool: 'openocd' };
     }
     const ifaceCfg = probe === 'stlink' ? 'interface/stlink.cfg' : 'interface/cmsis-dap.cfg';
+    const ocdScripts = resolveOpenOcdScriptsDir(binary);
     args = [
+      ...(ocdScripts.scriptsDir ? ['-s', ocdScripts.scriptsDir] : []),
       '-f',
       ifaceCfg,
       '-f',
-      'target/ti_mspm0.cfg',
+      ocdScripts.targetCfg,
       '-c',
-      `adapter speed ${settings.swdClockKhz}`,
+      `adapter speed ${Math.min(12000, Math.max(100, Number(settings.swdClockKhz) || 4000))}`,
       '-c',
       `program "${firmwarePath}" verify reset exit`,
     ];

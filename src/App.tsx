@@ -89,6 +89,7 @@ import type {
   BuildMetrics,
   ComponentCategoryId,
   DebugControlRequest,
+  DebugReadinessReport,
   DebugSnapshot,
   InspectorTab,
   LogMessage,
@@ -287,7 +288,9 @@ export default function App() {
   const [debugMapExists, setDebugMapExists] = useState(false);
   const [debugBreakpoints, setDebugBreakpoints] = useState<Set<string>>(new Set());
   const [debugDetailedOverlays, setDebugDetailedOverlays] = useState(false);
+  const [debugReadiness, setDebugReadiness] = useState<DebugReadinessReport | null>(null);
 
+  const debugPollInFlightRef = useRef(false);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const centerPaneRef = useRef<HTMLDivElement>(null);
   const logEndRef = useRef<HTMLDivElement>(null);
@@ -623,6 +626,7 @@ export default function App() {
       setDebugElfExists(st.elfExists);
       setDebugMapExists(st.mapExists);
       setDebugBreakpoints(new Set(st.activeBreakpoints));
+      if (st.readiness) setDebugReadiness(st.readiness);
       if (st.lastSnapshot) setDebugSnapshot(st.lastSnapshot);
       if (st.error) setDebugError(st.error);
     } catch {
@@ -676,13 +680,17 @@ export default function App() {
   };
 
   const handleDebugPollOnce = useCallback(async () => {
-    if (!activeProject) return;
+    if (!activeProject || debugPollInFlightRef.current) return;
+    debugPollInFlightRef.current = true;
     try {
       const res = await api.pollDebug(activeProject.id);
       setDebugSnapshot(res.snapshot);
       setDebugServerMap(res.targetMap);
       if (!res.ok) {
-        setDebugPolling(false);
+        // Keep Auto-Poll alive while server retains a stale snapshot during brief transient retries
+        if (!res.snapshot.connected && !res.snapshot.stale) {
+          setDebugPolling(false);
+        }
         setDebugError(res.error || 'Target read failed.');
       } else {
         setDebugError(undefined);
@@ -690,6 +698,8 @@ export default function App() {
     } catch (err) {
       setDebugPolling(false);
       setDebugError(err instanceof Error ? err.message : 'Debug poll failed');
+    } finally {
+      debugPollInFlightRef.current = false;
     }
   }, [activeProject]);
 
@@ -717,6 +727,7 @@ export default function App() {
     try {
       const res = await api.toggleDebugBreakpoint(activeProject.id, nodeId);
       setDebugBreakpoints(new Set(res.activeBreakpoints));
+      if (res.note) pushLocalLog('output', 'info', `[Debug] ${res.note}`);
     } catch (err) {
       pushLocalLog('output', 'stderr', `[Debug] Breakpoint error: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -1680,6 +1691,7 @@ export default function App() {
               executionSteps={blockDebugAnalysis.executionSteps}
               selectedNodeId={selectedNodeId}
               snapshot={debugSnapshot}
+              readiness={debugReadiness}
               symbolCount={debugSymbolCount}
               elfExists={debugElfExists}
               mapExists={debugMapExists}

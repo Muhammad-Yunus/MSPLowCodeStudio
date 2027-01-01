@@ -105,10 +105,13 @@ export const api = {
       }
     ),
   toggleDebugBreakpoint: (id: string, nodeId: string) =>
-    requestJson<{ activeBreakpoints: string[] }>(`/api/projects/${encodeURIComponent(id)}/debug/breakpoints`, {
-      method: 'POST',
-      body: JSON.stringify({ nodeId }),
-    }),
+    requestJson<{ activeBreakpoints: string[]; syncedToHardware?: boolean; note?: string }>(
+      `/api/projects/${encodeURIComponent(id)}/debug/breakpoints`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ nodeId }),
+      }
+    ),
   listProjectFiles: (id: string) =>
     requestJson<{ files: DiskFileEntry[] }>(`/api/projects/${encodeURIComponent(id)}/files`),
   readProjectFile: (id: string, relativePath: string) =>
