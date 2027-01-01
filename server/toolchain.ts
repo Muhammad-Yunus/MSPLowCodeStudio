@@ -512,7 +512,9 @@ export async function runSysConfigValidation(
     };
   }
 
-  const args = ['-d', MCU_INFO.partNumber, '-o', path.join(projectDir, 'build'), syscfgPath];
+  // TI SysConfig expects the base device ID (MSPM0G3507), not the full orderable package suffix (SRHB)
+  const syscfgDevice = MCU_INFO.partNumber.replace(/SRHB$/i, '');
+  const args = ['-d', syscfgDevice, '--compiler', 'ticlang', '-o', path.join(projectDir, 'build'), syscfgPath];
   if (settings.sdkPath && fs.existsSync(settings.sdkPath)) {
     const productJson = path.join(settings.sdkPath, '.metadata', 'product.json');
     if (fs.existsSync(productJson)) {
@@ -795,10 +797,21 @@ export async function runProbeFlash(
     const scriptPath = path.join(projectDir, 'build', 'flash.jlink');
     fs.writeFileSync(
       scriptPath,
-      `ExitOnError 1\ndevice MSPM0G3507\nsi SWD\nspeed ${swdKhz}\nconnect\nloadfile "${firmwarePath}"\nr\ng\nqc\n`,
+      `ExitOnError 1\nconnect\nloadfile "${firmwarePath}"\nr\ng\nqc\n`,
       'utf8'
     );
-    args = ['-ExitOnError', '1', '-CommandFile', scriptPath];
+    args = [
+      '-Device',
+      'MSPM0G3507',
+      '-If',
+      'SWD',
+      '-Speed',
+      String(swdKhz),
+      '-ExitOnError',
+      '1',
+      '-CommandFile',
+      scriptPath,
+    ];
   } else if (probe === 'openocd' || probe === 'cmsis_dap' || probe === 'stlink') {
     binary = settings.openocdPath || detected.openocdPath;
     if (!binary) {
@@ -851,13 +864,48 @@ export async function runProbeFlash(
   const step2Start = Date.now();
   const swdKhzDisplay = Math.min(12000, Math.max(100, Math.round(Number(settings.swdClockKhz) || 4000)));
   emit(makeLog('output', 'info', `[2/2] Flashing target ${MCU_INFO.partNumber} via ${probe} (${swdKhzDisplay} kHz)...`, projectId));
-  const res = await runProcess(binary, args, projectDir, projectId, emit);
-  const combined = `${res.stdout}\n${res.stderr}`.trim();
-  const outputError = detectFlashOutputError(probe, combined);
-  const flashOk = res.code === 0 && !outputError;
-  const failDetail = outputError
-    ? ` — ${outputError}`
-    : '';
+  let res = await runProcess(binary, args, projectDir, projectId, emit);
+  let combined = `${res.stdout}\n${res.stderr}`.trim();
+  let outputError = detectFlashOutputError(probe, combined);
+  let flashOk = res.code === 0 && !outputError;
+  let usedArgs = args;
+
+  // On MSPM0G3507, SWD attach can intermittently fail to read CPUID/AHB ROM until reset type NORMAL (0) at low clock is used
+  if (!flashOk && probe === 'jlink' && /could not connect|cannot connect|cpuid|ahb rom|could not find core/i.test(combined)) {
+    const retrySpeed = Math.min(swdKhzDisplay, 100);
+    const retryScriptPath = path.join(projectDir, 'build', 'flash_retry.jlink');
+    fs.writeFileSync(
+      retryScriptPath,
+      `ExitOnError 1\nrsettype 0\nloadfile "${firmwarePath}"\nr\ng\nqc\n`,
+      'utf8'
+    );
+    usedArgs = [
+      '-Device',
+      'MSPM0G3507',
+      '-If',
+      'SWD',
+      '-Speed',
+      String(retrySpeed),
+      '-ExitOnError',
+      '1',
+      '-CommandFile',
+      retryScriptPath,
+    ];
+    emit(
+      makeLog(
+        'output',
+        'warning',
+        `[2/2] SWD attach failed at ${swdKhzDisplay} kHz — retrying with rsettype 0 (NORMAL) at ${retrySpeed} kHz...`,
+        projectId
+      )
+    );
+    res = await runProcess(binary, usedArgs, projectDir, projectId, emit);
+    combined = `${res.stdout}\n${res.stderr}`.trim();
+    outputError = detectFlashOutputError(probe, combined);
+    flashOk = res.code === 0 && !outputError;
+  }
+
+  const failDetail = outputError ? ` — ${outputError}` : '';
   emit(
     makeLog(
       'output',
@@ -868,12 +916,12 @@ export async function runProbeFlash(
       projectId
     )
   );
-  if (!flashOk && probe === 'jlink' && /could not connect|cannot connect|cpuid|ahb rom|vtarget/i.test(combined)) {
+  if (!flashOk && probe === 'jlink' && /could not connect|cannot connect|cpuid|ahb rom|vtarget|sector is locked/i.test(combined)) {
     emit(
       makeLog(
         'output',
         'warning',
-        'Hint: Check SWDIO/SWCLK/nRST/GND & 3.3V power, lower SWD Clock to 100–500 kHz in Settings, or power-cycle / run BSL factory reset if the target is locked.',
+        'Hint: Check SWDIO/SWCLK/nRST/GND & 3.3V power, set SWD Clock to 100 kHz, or power-cycle / hold BSL (PA18) while resetting. Do NOT run bare `erase` in J-Link (0x41C00000 is protected NONMAIN); use `loadfile` directly or `erase 0x00000000 0x0001FFFF`.',
         projectId
       )
     );
@@ -881,7 +929,7 @@ export async function runProbeFlash(
   return {
     success: flashOk,
     probe,
-    command: `${binary} ${args.join(' ')}`,
+    command: `${binary} ${usedArgs.join(' ')}`,
     rawOutput: combined,
   };
 }

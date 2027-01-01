@@ -564,7 +564,13 @@ async function executeProbeReadBatchOnce(
   settings: SettingsRecord,
   binary: string,
   addresses: number[],
-  extraCommands?: { jlink?: string[]; openocd?: string[]; includeRegs?: boolean }
+  extraCommands?: {
+    jlink?: string[];
+    openocd?: string[];
+    includeRegs?: boolean;
+    resetTypeNormal?: boolean;
+    speedOverrideKhz?: number;
+  }
 ): Promise<{
   ok: boolean;
   rawReads: Record<string, number>;
@@ -584,10 +590,7 @@ async function executeProbeReadBatchOnce(
     try {
       const lines = [
         'ExitOnError 1',
-        'device MSPM0G3507',
-        'si SWD',
-        `speed ${swdKhz}`,
-        'connect',
+        ...(extraCommands?.resetTypeNormal ? ['rsettype 0'] : ['connect']),
         ...(extraCommands?.jlink || []),
         // Skip `regs` on live polls so J-Link does not force-halt a running Cortex-M0+ core
         ...(includeRegs ? ['regs'] : []),
@@ -597,13 +600,24 @@ async function executeProbeReadBatchOnce(
       fs.writeFileSync(scriptPath, `${lines.join('\n')}\n`, 'utf8');
       const res = await runQuickCommand(
         binary,
-        ['-ExitOnError', '1', '-CommandFile', scriptPath],
+        [
+          '-Device',
+          'MSPM0G3507',
+          '-If',
+          'SWD',
+          '-Speed',
+          String(extraCommands?.speedOverrideKhz ?? swdKhz),
+          '-ExitOnError',
+          '1',
+          '-CommandFile',
+          scriptPath,
+        ],
         DEFAULT_CMD_TIMEOUT_MS
       );
       const combined = `${res.stdout}\n${res.stderr}`.trim();
       const parsed = parseJLinkMemoryOutput(combined);
       const fatalMatch =
-        /error occurred:|could not connect to the target device|cannot connect to target|no emulators connected|error while identifying|failed to open|could not read cpuid/i.test(
+        /error occurred:|could not connect to the target device|cannot connect to target|no emulators connected|error while identifying|failed to open|could not read cpuid|could not read ahb rom|could not find core/i.test(
           combined
         );
       const failed = res.timedOut || res.code !== 0 || fatalMatch;
@@ -616,7 +630,11 @@ async function executeProbeReadBatchOnce(
         ...parsed,
         rawOutput: combined,
         error: errLine,
-        transient: failed && (res.timedOut || isTransientProbeError(combined)),
+        transient:
+          failed &&
+          (res.timedOut ||
+            /cpuid|ahb rom|could not find core|could not connect/i.test(combined) ||
+            isTransientProbeError(combined)),
       };
     } finally {
       try {
@@ -684,13 +702,33 @@ async function executeProbeReadBatch(
   settings: SettingsRecord,
   binary: string,
   addresses: number[],
-  extraCommands?: { jlink?: string[]; openocd?: string[]; includeRegs?: boolean }
+  extraCommands?: {
+    jlink?: string[];
+    openocd?: string[];
+    includeRegs?: boolean;
+    resetTypeNormal?: boolean;
+    speedOverrideKhz?: number;
+  }
 ) {
   const first = await executeProbeReadBatchOnce(settings, binary, addresses, extraCommands);
   if (first.ok || !first.transient) return first;
-  // Single automatic retry with brief backoff for transient USB/SWD hiccups
+  // Single automatic retry with brief backoff; on MSPM0G3507 CPUID/AHB ROM drops, switch to rsettype 0 @ 100 kHz
   await delay(180);
-  return executeProbeReadBatchOnce(settings, binary, addresses, extraCommands);
+  const attachDrop =
+    settings.defaultProbe === 'jlink' &&
+    /cpuid|ahb rom|could not find core|could not connect/i.test(first.rawOutput);
+  return executeProbeReadBatchOnce(
+    settings,
+    binary,
+    addresses,
+    attachDrop
+      ? {
+          ...extraCommands,
+          resetTypeNormal: true,
+          speedOverrideKhz: Math.min(clampSwdClockKhz(settings.swdClockKhz), 100),
+        }
+      : extraCommands
+  );
 }
 
 function buildBreakpointCommands(
