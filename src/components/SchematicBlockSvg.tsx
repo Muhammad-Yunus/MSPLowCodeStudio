@@ -208,6 +208,7 @@ interface SchematicBlockProps {
   hasConflict?: boolean;
   hasWarning?: boolean;
   wiringActive: boolean;
+  subtitleOverride?: string;
   portCompatibility?: Record<string, 'compatible' | 'incompatible' | 'source'>;
   onMouseDown: (e: React.MouseEvent, node: SchematicNode) => void;
   onPortMouseDown: (e: React.MouseEvent, node: SchematicNode, port: PortDef) => void;
@@ -220,6 +221,7 @@ export const SchematicBlockSvg: React.FC<SchematicBlockProps> = ({
   hasConflict,
   hasWarning,
   wiringActive,
+  subtitleOverride,
   portCompatibility,
   onMouseDown,
   onPortMouseDown,
@@ -266,6 +268,8 @@ export const SchematicBlockSvg: React.FC<SchematicBlockProps> = ({
         const { inputs, outputs } = parseCustomCPorts(node.params);
         return `fn(${inputs.length} in → ${outputs.length} out)`;
       }
+      case 'call_region':
+        return subtitleOverride || '(select target)';
       default:
         return def.shortName;
     }
@@ -304,6 +308,8 @@ export const SchematicBlockSvg: React.FC<SchematicBlockProps> = ({
         return `${node.params.delayMs ?? 50} ms`;
       case 'custom_c':
         return 'C/C++ Function';
+      case 'call_region':
+        return 'Call Sub-Loop';
       default:
         return '';
     }

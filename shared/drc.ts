@@ -1,4 +1,4 @@
-import { getNodeGeometry } from './catalog.ts';
+import { getNodeExecutionRegion, getNodeGeometry } from './catalog.ts';
 import { checkCSyntax, parseCustomCPorts } from './cSyntaxCheck.ts';
 import { getPinMuxInfo, resolvePinSignalMacro } from './pinmux.ts';
 import type {
@@ -882,6 +882,109 @@ export function runSchematicDRC(graph: SchematicGraph): DrcReport {
         `Duplicate C identifier '${ident}': rename one of ${nodes.map((n) => n.label).join(', ')}.`,
         { nodeId: nodes[0].id }
       );
+    }
+  }
+
+  // Execution Region uniqueness, Sub-Loop parameter checks & Call-Loop target/cycle validation
+  const execRegions = graph.nodes.filter((n) => n.type === 'exec_region');
+  const mainLoops = execRegions.filter((r) => String(r.params.regionKind || 'main_loop') === 'main_loop');
+  const initRegions = execRegions.filter((r) => String(r.params.regionKind || 'main_loop') === 'init');
+  const regionById = new Map(execRegions.map((r) => [r.id, r]));
+
+  if (mainLoops.length > 1) {
+    for (const r of mainLoops) errorNodeIds.add(r.id);
+    pushErr(
+      'DRC_MULTI_MAIN_LOOP',
+      `Only one Main Loop (while 1) region is allowed. Found ${mainLoops.length}: ${mainLoops.map((r) => r.label).join(', ')}.`,
+      { nodeId: mainLoops[0].id }
+    );
+  }
+  if (initRegions.length > 1) {
+    for (const r of initRegions) errorNodeIds.add(r.id);
+    pushErr(
+      'DRC_MULTI_INIT_REGION',
+      `Only one Init / Setup region is allowed. Found ${initRegions.length}: ${initRegions.map((r) => r.label).join(', ')}.`,
+      { nodeId: initRegions[0].id }
+    );
+  }
+
+  for (const r of execRegions) {
+    const kind = String(r.params.regionKind || 'main_loop');
+    if (kind === 'sub_loop') {
+      const mode = String(r.params.loopMode || 'count');
+      if (mode === 'count') {
+        const count = Number(r.params.loopCount ?? 1);
+        if (!Number.isInteger(count) || count < 1) {
+          pushErr('DRC_LOOP_COUNT', `Sub-Loop ${r.label}: Repeat Count (N) must be an integer >= 1.`, { nodeId: r.id });
+        }
+      } else {
+        const cond = String(r.params.loopCond || '').trim();
+        if (!cond) {
+          pushErr('DRC_LOOP_COND', `Sub-Loop ${r.label}: While Condition cannot be empty.`, { nodeId: r.id });
+        }
+        const maxIter = Number(r.params.maxIterations ?? 0);
+        if (maxIter === 0) {
+          pushWarn(
+            'DRC_LOOP_UNBOUNDED',
+            `Sub-Loop ${r.label}: Safety Max Iterations is 0 (unlimited). Ensure the condition eventually becomes false.`,
+            { nodeId: r.id }
+          );
+        }
+      }
+    }
+  }
+
+  // Validate call_region targets and build sub_loop call graph for recursion detection
+  const callNodes = graph.nodes.filter((n) => n.type === 'call_region');
+  const subLoopEdges = new Map<string, string[]>();
+  for (const call of callNodes) {
+    const targetId = String(call.params.targetRegion || '').trim();
+    if (!targetId) {
+      pushErr('DRC_CALL_TARGET_MISSING', `${call.label}: Select a target Sub-Loop region to call.`, { nodeId: call.id });
+      continue;
+    }
+    const target = regionById.get(targetId);
+    if (!target) {
+      pushErr('DRC_CALL_TARGET_MISSING', `${call.label}: Target Sub-Loop '${targetId}' no longer exists.`, { nodeId: call.id });
+      continue;
+    }
+    if (String(target.params.regionKind || 'main_loop') !== 'sub_loop') {
+      pushErr(
+        'DRC_CALL_INVALID_TARGET',
+        `${call.label}: Target '${target.label}' must be a Sub-Loop region (not ${String(target.params.regionKind || 'main_loop')}).`,
+        { nodeId: call.id }
+      );
+      continue;
+    }
+    const enclosing = getNodeExecutionRegion(graph, call);
+    if (enclosing && String(enclosing.params.regionKind || 'main_loop') === 'sub_loop') {
+      const list = subLoopEdges.get(enclosing.id) ?? [];
+      list.push(target.id);
+      subLoopEdges.set(enclosing.id, list);
+    }
+  }
+
+  // Detect recursion / call cycles between sub_loop regions
+  const visitState = new Map<string, number>(); // 0=unvisited, 1=visiting, 2=done
+  const dfsCycle = (id: string, stack: string[]) => {
+    visitState.set(id, 1);
+    const nexts = subLoopEdges.get(id) ?? [];
+    for (const nxt of nexts) {
+      const st = visitState.get(nxt) ?? 0;
+      if (st === 1) {
+        const cycleIds = stack.slice(stack.indexOf(nxt)).concat(nxt);
+        const cycleLabels = cycleIds.map((cid) => regionById.get(cid)?.label || cid).join(' → ');
+        for (const cid of cycleIds) errorNodeIds.add(cid);
+        pushErr('DRC_CALL_CYCLE', `Recursive Sub-Loop call cycle detected: ${cycleLabels}.`, { nodeId: nxt });
+      } else if (st === 0) {
+        dfsCycle(nxt, [...stack, nxt]);
+      }
+    }
+    visitState.set(id, 2);
+  };
+  for (const r of execRegions) {
+    if (String(r.params.regionKind || 'main_loop') === 'sub_loop' && (visitState.get(r.id) ?? 0) === 0) {
+      dfsCycle(r.id, [r.id]);
     }
   }
 

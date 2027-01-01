@@ -87,7 +87,8 @@ export interface ComponentDef {
     | 'rtos_task'
     | 'delay'
     | 'custom_c'
-    | 'exec_region';
+    | 'exec_region'
+    | 'call_region';
   ports: PortDef[];
   defaultParams: Record<string, string | number | boolean>;
   paramSchema: ParamFieldDef[];

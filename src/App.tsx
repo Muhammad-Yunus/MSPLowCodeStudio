@@ -231,7 +231,7 @@ export default function App() {
     digital_logic: false,
     filter_dsp: false,
     communication: false,
-    code_control: false,
+    code_control: true,
   });
 
   // Modals & menus

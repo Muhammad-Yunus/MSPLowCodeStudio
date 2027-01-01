@@ -558,21 +558,46 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
                       headerText: isSel ? '#CC0000' : '#7a5200',
                       badge: `PERIODIC ${Math.max(1, Number(region.params.periodMs ?? 1000))} ms`,
                     }
-                  : kind === 'isr'
+                  : kind === 'init'
                     ? {
-                        border: isSel ? '#CC0000' : '#cf222e',
-                        fill: 'rgba(255, 245, 245, 0.55)',
-                        headerBg: isSel ? '#fdecec' : '#ffebe9',
-                        headerText: isSel ? '#CC0000' : '#a40e26',
-                        badge: 'ISR CONTEXT',
+                        border: isSel ? '#CC0000' : '#1a7f37',
+                        fill: 'rgba(240, 253, 244, 0.58)',
+                        headerBg: isSel ? '#fdecec' : '#dafbe1',
+                        headerText: isSel ? '#CC0000' : '#116329',
+                        badge: 'INIT (ONCE)',
                       }
-                    : {
-                        border: isSel ? '#CC0000' : '#0969da',
-                        fill: 'rgba(240, 247, 255, 0.52)',
-                        headerBg: isSel ? '#fdecec' : '#ddf4ff',
-                        headerText: isSel ? '#CC0000' : '#0550ae',
-                        badge: 'WHILE (1)',
-                      };
+                    : kind === 'sub_loop'
+                      ? (() => {
+                          const mode = String(region.params.loopMode || 'count');
+                          const desc =
+                            mode === 'while'
+                              ? `WHILE (${String(region.params.loopCond || 'true').slice(0, 18)})`
+                              : mode === 'do_while'
+                                ? `DO-WHILE (${String(region.params.loopCond || 'true').slice(0, 14)})`
+                                : `FOR ${Math.max(1, Math.round(Number(region.params.loopCount ?? 10)))}x`;
+                          return {
+                            border: isSel ? '#CC0000' : '#6639ba',
+                            fill: 'rgba(245, 240, 255, 0.58)',
+                            headerBg: isSel ? '#fdecec' : '#ede9fe',
+                            headerText: isSel ? '#CC0000' : '#4c1d95',
+                            badge: `SUB-LOOP · ${desc}`,
+                          };
+                        })()
+                      : kind === 'isr'
+                        ? {
+                            border: isSel ? '#CC0000' : '#cf222e',
+                            fill: 'rgba(255, 245, 245, 0.55)',
+                            headerBg: isSel ? '#fdecec' : '#ffebe9',
+                            headerText: isSel ? '#CC0000' : '#a40e26',
+                            badge: 'ISR CONTEXT',
+                          }
+                        : {
+                            border: isSel ? '#CC0000' : '#0969da',
+                            fill: 'rgba(240, 247, 255, 0.52)',
+                            headerBg: isSel ? '#fdecec' : '#ddf4ff',
+                            headerText: isSel ? '#CC0000' : '#0550ae',
+                            badge: 'WHILE (1)',
+                          };
               const headerText = `${palette.badge} · ${region.label}`;
               const headerW = Math.min(geom.width, Math.max(132, headerText.length * 6.8 + 20));
               return (
@@ -757,6 +782,14 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
                 }
               }
             }
+            const callTargetLabel =
+              node.type === 'call_region'
+                ? (() => {
+                    const tid = String(node.params.targetRegion || '').trim();
+                    const tgt = tid ? nodeMap.get(tid) : undefined;
+                    return tgt ? `→ ${tgt.label}()` : '(select target)';
+                  })()
+                : undefined;
             return (
               <SchematicBlockSvg
                 key={node.id}
@@ -765,6 +798,7 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
                 hasConflict={Boolean((pinName && conflictPins.has(pinName)) || errorNodeIds.has(node.id))}
                 hasWarning={warningNodeIds.has(node.id)}
                 wiringActive={Boolean(wireDraft) || tool === 'wire'}
+                subtitleOverride={callTargetLabel}
                 portCompatibility={portCompatibility}
                 onMouseDown={handleNodeMouseDown}
                 onPortMouseDown={handlePortMouseDown}
@@ -819,7 +853,26 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
                 const geom = getNodeGeometry(n);
                 if (n.type === 'exec_region') {
                   const kind = String(n.params.regionKind || 'main_loop');
-                  const stroke = kind === 'periodic' ? '#9a6700' : kind === 'isr' ? '#cf222e' : '#0969da';
+                  const stroke =
+                    kind === 'periodic'
+                      ? '#9a6700'
+                      : kind === 'init'
+                        ? '#1a7f37'
+                        : kind === 'sub_loop'
+                          ? '#6639ba'
+                          : kind === 'isr'
+                            ? '#cf222e'
+                            : '#0969da';
+                  const fill =
+                    kind === 'periodic'
+                      ? 'rgba(255,251,235,0.6)'
+                      : kind === 'init'
+                        ? 'rgba(240,253,244,0.6)'
+                        : kind === 'sub_loop'
+                          ? 'rgba(245,240,255,0.6)'
+                          : kind === 'isr'
+                            ? 'rgba(255,245,245,0.6)'
+                            : 'rgba(240,247,255,0.6)';
                   return (
                     <rect
                       key={n.id}
@@ -827,7 +880,7 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
                       y={n.y}
                       width={geom.width}
                       height={geom.height}
-                      fill={kind === 'periodic' ? 'rgba(255,251,235,0.6)' : kind === 'isr' ? 'rgba(255,245,245,0.6)' : 'rgba(240,247,255,0.6)'}
+                      fill={fill}
                       stroke={stroke}
                       strokeWidth={6}
                       strokeDasharray="18 12"

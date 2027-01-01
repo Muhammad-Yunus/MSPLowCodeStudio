@@ -980,10 +980,10 @@ export const COMPONENT_CATALOG: ComponentDef[] = [
   },
   {
     type: 'exec_region',
-    name: 'Execution Region Frame',
-    shortName: 'Region',
+    name: 'While Loop / Execution Region',
+    shortName: 'Loop / Region',
     category: 'code_control',
-    description: 'Visual execution boundary showing which blocks run in while(1), Periodic SysTick, or ISR context.',
+    description: 'Visual frame for while(1) Main Loop, Init (setup), Periodic SysTick, ISR, or callable Sub-Loop (for N / while / do-while).',
     width: 464,
     height: 192,
     theme: 'blue',
@@ -992,6 +992,10 @@ export const COMPONENT_CATALOG: ComponentDef[] = [
     defaultParams: {
       regionKind: 'main_loop',
       periodMs: 1000,
+      loopMode: 'count',
+      loopCount: 10,
+      loopCond: 'true',
+      maxIterations: 1000,
       width: 464,
       height: 192,
     },
@@ -1001,14 +1005,47 @@ export const COMPONENT_CATALOG: ComponentDef[] = [
         label: 'Execution Context',
         type: 'select',
         options: [
-          { value: 'main_loop', label: 'Main Loop — while (1)' },
-          { value: 'periodic', label: 'Periodic — SysTick Timer' },
+          { value: 'main_loop', label: 'Main Loop — while (1) [unique]' },
+          { value: 'init', label: 'Init / Setup — once before while (1) [unique]' },
+          { value: 'periodic', label: 'Periodic — SysTick Timer (every N ms)' },
+          { value: 'sub_loop', label: 'Sub-Loop — Callable (for / while / do-while)' },
           { value: 'isr', label: 'ISR — Interrupt Context' },
         ],
       },
-      { key: 'periodMs', label: 'Period (for Periodic)', type: 'number', unit: 'ms', min: 1, max: 60000 },
+      { key: 'periodMs', label: 'Period', type: 'number', unit: 'ms', min: 1, max: 60000 },
+      {
+        key: 'loopMode',
+        label: 'Sub-Loop Mode',
+        type: 'select',
+        options: [
+          { value: 'count', label: 'Repeat N Times — for (i < N)' },
+          { value: 'while', label: 'Conditional — while (cond)' },
+          { value: 'do_while', label: 'Post-Check — do { } while (cond)' },
+        ],
+      },
+      { key: 'loopCount', label: 'Repeat Count (N)', type: 'number', min: 1, max: 1000000 },
+      { key: 'loopCond', label: 'While Condition (C expr)', type: 'text' },
+      { key: 'maxIterations', label: 'Safety Max Iterations (0 = off)', type: 'number', min: 0, max: 1000000 },
       { key: 'width', label: 'Frame Width', type: 'number', unit: 'px', min: 192, max: 1600 },
       { key: 'height', label: 'Frame Height', type: 'number', unit: 'px', min: 128, max: 1200 },
+    ],
+  },
+  {
+    type: 'call_region',
+    name: 'Call Sub-Loop / Function',
+    shortName: 'Call Loop',
+    category: 'code_control',
+    description: 'Calls a callable Sub-Loop frame (for / while / do-while) from Init, Main Loop, Periodic, or another Sub-Loop (nested loop).',
+    width: 144,
+    height: 64,
+    theme: 'purple',
+    symbol: 'call_region',
+    ports: [],
+    defaultParams: {
+      targetRegion: '',
+    },
+    paramSchema: [
+      { key: 'targetRegion', label: 'Target Sub-Loop', type: 'text' },
     ],
   },
 ];
@@ -1113,6 +1150,32 @@ export function getNodeExecutionRegion(
  *   UART_TX_1.tx --(comm)--> Pin_UART_TX [PA10 / UART0_TX]
  * Every coordinate & port anchor is a STRICT multiple of GRID_SIZE (16px).
  */
+export function createBlankSchematic(): SchematicGraph {
+  return {
+    viewport: { x: 24, y: 18, zoom: 1 },
+    nodes: [
+      {
+        id: 'reg_main',
+        type: 'exec_region',
+        label: 'Main_Loop',
+        x: 48,
+        y: 48,
+        params: {
+          regionKind: 'main_loop',
+          periodMs: 1000,
+          loopMode: 'count',
+          loopCount: 10,
+          loopCond: 'true',
+          maxIterations: 1000,
+          width: 576,
+          height: 224,
+        },
+      },
+    ],
+    edges: [],
+  };
+}
+
 export function createStarterSchematic(): SchematicGraph {
   return {
     viewport: { x: 16, y: 16, zoom: 1 },

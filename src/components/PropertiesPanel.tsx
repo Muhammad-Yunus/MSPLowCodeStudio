@@ -183,8 +183,46 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
 
       {/* Parameter Schema */}
       {def?.paramSchema.map((field) => {
+        // Contextual parameter visibility for Execution / While Loop Regions
+        if (node.type === 'exec_region') {
+          const kind = String(node.params.regionKind || 'main_loop');
+          const mode = String(node.params.loopMode || 'count');
+          if (field.key === 'periodMs' && kind !== 'periodic') return null;
+          if (field.key === 'loopMode' && kind !== 'sub_loop') return null;
+          if (field.key === 'loopCount' && !(kind === 'sub_loop' && mode === 'count')) return null;
+          if ((field.key === 'loopCond' || field.key === 'maxIterations') && !(kind === 'sub_loop' && mode !== 'count')) {
+            return null;
+          }
+        }
         const rawVal = field.key === 'pin' ? (node.pin ?? node.params.pin ?? 'PA0') : node.params[field.key];
         const isSmartSignalSelect = isPinBlock && field.key === 'signal' && validSignals.length > 0;
+        if (node.type === 'call_region' && field.key === 'targetRegion') {
+          const subLoops = graph.nodes.filter(
+            (n) => n.type === 'exec_region' && String(n.params.regionKind || 'main_loop') === 'sub_loop'
+          );
+          return (
+            <label key={field.key} className="block space-y-1">
+              <span className="text-[11px] font-medium text-[#57606a]">{field.label}</span>
+              <select
+                value={String(rawVal ?? '')}
+                onChange={(e) => onUpdateNodeParam(node.id, field.key, e.target.value)}
+                className="w-full px-2 py-1 text-[12px] font-mono border border-[#d0d7de] bg-white focus:outline-none focus:border-[#CC0000]"
+              >
+                <option value="">-- Select Sub-Loop --</option>
+                {subLoops.map((reg) => (
+                  <option key={reg.id} value={reg.id}>
+                    {reg.label} ({String(reg.params.loopMode || 'count') === 'count' ? `for ${reg.params.loopCount ?? 10}x` : String(reg.params.loopMode)})
+                  </option>
+                ))}
+              </select>
+              {subLoops.length === 0 && (
+                <p className="text-[10.5px] text-[#9a6700]">
+                  Add a &ldquo;While Loop / Execution Region&rdquo; frame set to <strong>Sub-Loop</strong> first.
+                </p>
+              )}
+            </label>
+          );
+        }
         if (field.type === 'code' && node.type === 'custom_c') {
           return null;
         }

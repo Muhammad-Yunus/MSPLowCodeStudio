@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import { WebSocketServer, WebSocket } from 'ws';
 import { desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
-import { createStarterSchematic, MCU_INFO } from './shared/catalog.ts';
+import { createBlankSchematic, createStarterSchematic, MCU_INFO } from './shared/catalog.ts';
 import { runSchematicDRC } from './shared/drc.ts';
 import { extractPinAssignments, generateProjectCode } from './shared/generator.ts';
 import type { LogMessage, SchematicGraph, SettingsRecord } from './shared/types.ts';
@@ -230,7 +230,7 @@ app.post('/api/projects', (req, res) => {
     const projectDir = resolveSafeSubpath(settings.workspaceDir, slug);
     const now = new Date().toISOString();
     const graph: SchematicGraph = parsed.data.empty
-      ? { nodes: [], edges: [], viewport: { x: 24, y: 18, zoom: 1 } }
+      ? createBlankSchematic()
       : createStarterSchematic();
     const generated = generateProjectCode(displayName, graph);
     const pins = extractPinAssignments(slug, graph);
