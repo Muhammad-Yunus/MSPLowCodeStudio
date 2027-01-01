@@ -7,13 +7,710 @@ var __export = (target, all) => {
 // server.ts
 import express from "express";
 import http from "node:http";
-import path4 from "node:path";
-import fs4 from "node:fs";
+import path5 from "node:path";
+import fs5 from "node:fs";
 import { WebSocketServer, WebSocket } from "ws";
 import { desc, eq as eq2 } from "drizzle-orm";
 import { z } from "zod";
 
+// shared/cSyntaxCheck.ts
+var CUSTOM_C_TYPES = [
+  { value: "uint32_t", label: "uint32_t", short: "u32", defaultInit: "0U" },
+  { value: "int32_t", label: "int32_t", short: "i32", defaultInit: "0" },
+  { value: "uint16_t", label: "uint16_t", short: "u16", defaultInit: "0U" },
+  { value: "int16_t", label: "int16_t", short: "i16", defaultInit: "0" },
+  { value: "uint8_t", label: "uint8_t", short: "u8", defaultInit: "0U" },
+  { value: "int8_t", label: "int8_t", short: "i8", defaultInit: "0" },
+  { value: "float", label: "float", short: "f32", defaultInit: "0.0f" },
+  { value: "double", label: "double", short: "f64", defaultInit: "0.0" },
+  { value: "bool", label: "bool", short: "bool", defaultInit: "false" },
+  { value: "char", label: "char", short: "char", defaultInit: "'\\0'" },
+  { value: "string", label: "string (char*)", short: "str", defaultInit: '""' },
+  { value: "void_ptr", label: "void* (object)", short: "void*", defaultInit: "NULL" }
+];
+var VALID_CUSTOM_C_TYPE_SET = /* @__PURE__ */ new Set([
+  ...CUSTOM_C_TYPES.map((t) => t.value),
+  "custom"
+]);
+var VALID_TYPE_SET = VALID_CUSTOM_C_TYPE_SET;
+var C_KEYWORDS = /* @__PURE__ */ new Set([
+  "auto",
+  "break",
+  "case",
+  "char",
+  "const",
+  "continue",
+  "default",
+  "do",
+  "double",
+  "else",
+  "enum",
+  "extern",
+  "float",
+  "for",
+  "goto",
+  "if",
+  "inline",
+  "int",
+  "long",
+  "register",
+  "restrict",
+  "return",
+  "short",
+  "signed",
+  "sizeof",
+  "static",
+  "struct",
+  "switch",
+  "typedef",
+  "union",
+  "unsigned",
+  "void",
+  "volatile",
+  "while",
+  // C++ extras
+  "bool",
+  "true",
+  "false",
+  "class",
+  "namespace",
+  "template",
+  "typename",
+  "using",
+  "public",
+  "private",
+  "protected",
+  "virtual",
+  "override",
+  "consteval",
+  "constexpr",
+  "nullptr",
+  "new",
+  "delete",
+  "this",
+  "try",
+  "catch",
+  "throw"
+]);
+var C_TYPE_TOKENS = /* @__PURE__ */ new Set([
+  "void",
+  "char",
+  "short",
+  "int",
+  "long",
+  "float",
+  "double",
+  "signed",
+  "unsigned",
+  "bool",
+  "size_t",
+  "ssize_t",
+  "ptrdiff_t",
+  "intptr_t",
+  "uintptr_t",
+  "int8_t",
+  "int16_t",
+  "int32_t",
+  "int64_t",
+  "uint8_t",
+  "uint16_t",
+  "uint32_t",
+  "uint64_t"
+]);
+var RESERVED_IDENT_SET = new Set([...C_KEYWORDS].filter((k) => k !== "true" && k !== "false"));
+function sanitizeCFuncName(label) {
+  const cleaned = String(label || "Custom_C").replace(/[^a-zA-Z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
+  if (!cleaned) return "Custom_C";
+  return /^[0-9]/.test(cleaned) ? `_${cleaned}` : cleaned;
+}
+function isValidCIdent(name) {
+  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && !RESERVED_IDENT_SET.has(name);
+}
+function isValidCTypeExpr(raw) {
+  const s = String(raw || "").trim();
+  if (!s || s.length > 80) return false;
+  return /^(?:const\s+|volatile\s+)?(?:struct\s+|union\s+|enum\s+)?[A-Za-z_][A-Za-z0-9_]*(?:\s*\*){0,2}$/.test(s);
+}
+function resolveCustomPortCType(p) {
+  if (p.type === "string") {
+    const bufLen = p.arrayLen && p.arrayLen > 1 ? Math.min(256, Math.round(p.arrayLen)) : 32;
+    return {
+      baseType: "char",
+      rawBaseName: "char",
+      isPointer: false,
+      isString: true,
+      isVoidPtr: false,
+      isCustom: false,
+      bufLen
+    };
+  }
+  if (p.type === "void_ptr") {
+    return {
+      baseType: "void *",
+      rawBaseName: "void",
+      isPointer: true,
+      isString: false,
+      isVoidPtr: true,
+      isCustom: false,
+      bufLen: 1
+    };
+  }
+  if (p.type === "custom") {
+    const expr = String(p.customType || "").trim();
+    const valid = isValidCTypeExpr(expr) ? expr : "void *";
+    const isPointer = /\*\s*$/.test(valid);
+    const rawBaseName = valid.replace(/\s*\*+/g, "").replace(/^(?:const|volatile)\s+/g, "").replace(/^(?:struct|union|enum)\s+/g, "").trim();
+    return {
+      baseType: valid,
+      rawBaseName,
+      isPointer,
+      isString: false,
+      isVoidPtr: valid.replace(/\s+/g, "") === "void*",
+      isCustom: true,
+      bufLen: p.arrayLen && p.arrayLen > 1 ? Math.min(256, Math.round(p.arrayLen)) : 1
+    };
+  }
+  return {
+    baseType: p.type,
+    rawBaseName: p.type,
+    isPointer: false,
+    isString: false,
+    isVoidPtr: false,
+    isCustom: false,
+    bufLen: p.arrayLen && p.arrayLen > 1 ? Math.min(256, Math.round(p.arrayLen)) : 1
+  };
+}
+function getTypeDefaultInit(type, arrayLen, customType) {
+  if (type === "string") return arrayLen && arrayLen > 1 ? "{0}" : '""';
+  if (type === "void_ptr") return arrayLen && arrayLen > 1 ? "{0}" : "NULL";
+  if (type === "custom") {
+    const expr = String(customType || "").trim();
+    if (arrayLen && arrayLen > 1) return "{0}";
+    if (/\*\s*$/.test(expr)) return "NULL";
+    return "{0}";
+  }
+  if (arrayLen && arrayLen > 1) return "{0}";
+  return CUSTOM_C_TYPES.find((t) => t.value === type)?.defaultInit ?? "0U";
+}
+function getTypeShortLabel(type, arrayLen, customType) {
+  let base;
+  if (type === "custom") {
+    const expr = String(customType || "").trim() || "obj*";
+    const compact = expr.replace(/\s+\*/g, "*").replace(/^(?:struct|union|enum)\s+/g, "");
+    base = compact.length > 14 ? `${compact.slice(0, 12)}..` : compact;
+  } else {
+    base = CUSTOM_C_TYPES.find((t) => t.value === type)?.short ?? type;
+  }
+  return arrayLen && arrayLen > 1 ? `${base}[${arrayLen}]` : base;
+}
+var DEFAULT_INPUTS = [{ id: "in", name: "in", type: "uint32_t" }];
+var DEFAULT_OUTPUTS = [{ id: "out", name: "out", type: "uint32_t" }];
+function normalizePortList(raw, fallback, prefix) {
+  if (typeof raw !== "string") return fallback.map((p) => ({ ...p }));
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return fallback.map((p) => ({ ...p }));
+    return parsed.map((item, idx) => {
+      const id = typeof item?.id === "string" && item.id.trim() ? item.id.trim() : `${prefix}${idx}`;
+      const name = typeof item?.name === "string" ? item.name.trim() : `${prefix}${idx}`;
+      const type = VALID_TYPE_SET.has(String(item?.type)) ? item.type : "uint32_t";
+      const arr = Number(item?.arrayLen);
+      const arrayLen = Number.isFinite(arr) && arr > 1 ? Math.min(256, Math.round(arr)) : void 0;
+      const customType = type === "custom" && typeof item?.customType === "string" && item.customType.trim() ? item.customType.trim().slice(0, 100) : void 0;
+      const refLabel = typeof item?.refLabel === "string" && item.refLabel.trim() ? item.refLabel.trim().slice(0, 120) : void 0;
+      return {
+        id,
+        name,
+        type,
+        ...customType ? { customType } : {},
+        ...arrayLen ? { arrayLen } : {},
+        ...refLabel ? { refLabel } : {}
+      };
+    });
+  } catch {
+    return fallback.map((p) => ({ ...p }));
+  }
+}
+function parseCustomCPorts(params) {
+  return {
+    inputs: normalizePortList(params.inputsJson, DEFAULT_INPUTS, "in"),
+    outputs: normalizePortList(params.outputsJson, DEFAULT_OUTPUTS, "out")
+  };
+}
+function formatInputParamDecl(p) {
+  const name = p.name || p.id;
+  const info = resolveCustomPortCType(p);
+  if (info.isString) {
+    return p.arrayLen && p.arrayLen > 1 ? `const char ${name}[${info.bufLen}]` : `const char *${name}`;
+  }
+  if (info.isVoidPtr) {
+    return p.arrayLen && p.arrayLen > 1 ? `const void *${name}[${info.bufLen}]` : `const void *${name}`;
+  }
+  if (info.isCustom) {
+    if (info.isPointer) {
+      const ptrBase = info.baseType.endsWith("*") ? info.baseType : `${info.baseType} *`;
+      return p.arrayLen && p.arrayLen > 1 ? `${ptrBase} ${name}[${info.bufLen}]` : `${ptrBase} ${name}`;
+    }
+    return p.arrayLen && p.arrayLen > 1 ? `const ${info.baseType} ${name}[${info.bufLen}]` : `const ${info.baseType} *${name}`;
+  }
+  if (p.arrayLen && p.arrayLen > 1) {
+    return `const ${info.baseType} ${name}[${info.bufLen}]`;
+  }
+  return `${info.baseType} ${name}`;
+}
+function formatOutputParamDecl(p) {
+  const name = p.name || p.id;
+  const info = resolveCustomPortCType(p);
+  if (info.isString) {
+    return `char ${name}[${info.bufLen}]`;
+  }
+  if (info.isVoidPtr) {
+    return p.arrayLen && p.arrayLen > 1 ? `void *${name}[${info.bufLen}]` : `void **${name}`;
+  }
+  if (info.isCustom) {
+    if (info.isPointer) {
+      const ptrBase = info.baseType.endsWith("*") ? info.baseType : `${info.baseType} *`;
+      return p.arrayLen && p.arrayLen > 1 ? `${ptrBase} ${name}[${info.bufLen}]` : `${ptrBase}*${name}`;
+    }
+    return p.arrayLen && p.arrayLen > 1 ? `${info.baseType} ${name}[${info.bufLen}]` : `${info.baseType} *${name}`;
+  }
+  if (p.arrayLen && p.arrayLen > 1) {
+    return `${info.baseType} ${name}[${info.bufLen}]`;
+  }
+  return `${info.baseType} *${name}`;
+}
+function buildCustomCFunctionSignature(label, inputs, outputs) {
+  const fnName = `${sanitizeCFuncName(label)}_fn`;
+  const params = [
+    ...inputs.map(formatInputParamDecl),
+    ...outputs.map(formatOutputParamDecl)
+  ];
+  return `static void ${fnName}(${params.length > 0 ? params.join(", ") : "void"})`;
+}
+function buildCustomCFullSource(label, inputs, outputs, body, opts) {
+  const sig = opts?.signatureOverride || buildCustomCFunctionSignature(label, inputs, outputs);
+  const stubs = (opts?.scopeStubs || []).filter(Boolean).flatMap((s) => s.replace(/\r\n/g, "\n").split("\n"));
+  const stubCorpus = stubs.join("\n");
+  const autoTypeStubs = [];
+  const emittedTypes = /* @__PURE__ */ new Set();
+  for (const p of [...inputs, ...outputs]) {
+    if (p.type !== "custom") continue;
+    const expr = String(p.customType || "").trim();
+    if (!isValidCTypeExpr(expr)) continue;
+    if (/^(?:struct|union|enum)\s+/.test(expr)) continue;
+    const info = resolveCustomPortCType(p);
+    const base = info.rawBaseName;
+    if (!base || C_TYPE_TOKENS.has(base) || emittedTypes.has(base)) continue;
+    const alreadyDeclared = new RegExp(`\\btypedef\\b[^\\n]*\\b${escapeRegExp(base)}\\s*;`).test(stubCorpus);
+    if (!alreadyDeclared) {
+      autoTypeStubs.push(`typedef struct { int _opaque; } ${base};`);
+      emittedTypes.add(base);
+    }
+  }
+  const headerLines = [
+    "#include <stdint.h>",
+    "#include <stdbool.h>",
+    "#include <stddef.h>",
+    ...autoTypeStubs.length > 0 ? ["", "/* Custom interface type stubs (syntax check) */", ...autoTypeStubs] : [],
+    ...stubs.length > 0 ? ["", "/* Public canvas runtime scope declarations (syntax check stubs) */", ...stubs] : [],
+    "",
+    `${sig} {`
+  ];
+  const bodyLines = (body || "").replace(/\r\n/g, "\n").split("\n");
+  const lines = [
+    ...headerLines,
+    ...bodyLines.map((l) => `    ${l}`),
+    "}",
+    ""
+  ];
+  return { source: lines.join("\n"), bodyStartLine: headerLines.length + 1 };
+}
+var PERIPH_REGS_TYPE = {
+  adc12: "ADC12_Regs *",
+  opa: "OA_Regs *",
+  dac12: "DAC12_Regs *",
+  comp: "COMP_Regs *",
+  timer_g: "GPTIMER_Regs *",
+  pwm_timer: "GPTIMER_Regs *",
+  uart: "UART_Regs *",
+  i2c: "I2C_Regs *",
+  spi: "SPI_Regs *",
+  mcan: "MCAN_Regs *"
+};
+function extractAvailableInterfaceTypes(graph, currentNode) {
+  const canvasTypes = [];
+  const canvasOutputs = [];
+  const seenTypeKeys = /* @__PURE__ */ new Set();
+  const seenOutputKeys = /* @__PURE__ */ new Set();
+  const pushType = (opt) => {
+    if (seenTypeKeys.has(opt.key)) return;
+    seenTypeKeys.add(opt.key);
+    canvasTypes.push(opt);
+  };
+  const pushOutput = (opt) => {
+    if (seenOutputKeys.has(opt.key)) return;
+    seenOutputKeys.add(opt.key);
+    canvasOutputs.push(opt);
+  };
+  for (const node of graph.nodes) {
+    if (node.id === currentNode.id) continue;
+    const id = sanitizeCFuncName(node.label);
+    const idUp = id.toUpperCase();
+    if (node.type === "filter_lp") {
+      const stateType = `${id}_state_t`;
+      pushType({
+        key: `obj:${stateType}`,
+        label: `${stateType} (${node.label} state)`,
+        group: "object",
+        type: "custom",
+        customType: stateType,
+        refLabel: `${node.label} state`,
+        defaultExpr: `&g_${id}`
+      });
+      pushOutput({
+        key: `out:${node.id}:out`,
+        label: `${node.label}.out \u2192 int32_t`,
+        group: "output",
+        type: "int32_t",
+        refLabel: `${node.label}.out`
+      });
+    } else if (node.type === "pid") {
+      const stateType = `${id}_state_t`;
+      pushType({
+        key: `obj:${stateType}`,
+        label: `${stateType} (${node.label} state)`,
+        group: "object",
+        type: "custom",
+        customType: stateType,
+        refLabel: `${node.label} state`,
+        defaultExpr: `&g_${id}`
+      });
+      pushOutput({
+        key: `out:${node.id}:out`,
+        label: `${node.label}.out \u2192 float`,
+        group: "output",
+        type: "float",
+        refLabel: `${node.label}.out`
+      });
+    } else if (node.type === "adc12") {
+      pushType({
+        key: `obj:${PERIPH_REGS_TYPE.adc12}`,
+        label: `${PERIPH_REGS_TYPE.adc12} (${node.label})`,
+        group: "object",
+        type: "custom",
+        customType: PERIPH_REGS_TYPE.adc12,
+        refLabel: `${node.label} handle`,
+        defaultExpr: `${idUp}_INST`
+      });
+      pushOutput({
+        key: `out:${node.id}:data`,
+        label: `${node.label}.data \u2192 uint16_t`,
+        group: "output",
+        type: "uint16_t",
+        refLabel: `${node.label}.data`
+      });
+    } else if (PERIPH_REGS_TYPE[node.type]) {
+      const regsType = PERIPH_REGS_TYPE[node.type];
+      pushType({
+        key: `obj:${regsType}`,
+        label: `${regsType} (${node.label})`,
+        group: "object",
+        type: "custom",
+        customType: regsType,
+        refLabel: `${node.label} handle`,
+        defaultExpr: `${idUp}_INST`
+      });
+    } else if (node.type.startsWith("pin_")) {
+      pushType({
+        key: "obj:GPIO_Regs *",
+        label: `GPIO_Regs * (${node.label})`,
+        group: "object",
+        type: "custom",
+        customType: "GPIO_Regs *",
+        refLabel: `${node.label} port`,
+        defaultExpr: `${idUp}_PORT`
+      });
+      if (node.type === "pin_digital_in") {
+        pushOutput({
+          key: `out:${node.id}:out`,
+          label: `${node.label}.out \u2192 bool`,
+          group: "output",
+          type: "bool",
+          refLabel: `${node.label}.out`
+        });
+      }
+    } else if (node.type === "ctrl_reg" || node.type === "stat_reg") {
+      pushOutput({
+        key: `out:${node.id}:out`,
+        label: `${node.label}.out \u2192 uint32_t`,
+        group: "output",
+        type: "uint32_t",
+        refLabel: `${node.label}.out`
+      });
+    } else if (node.type === "mathacl") {
+      pushOutput({
+        key: `out:${node.id}:out`,
+        label: `${node.label}.out \u2192 uint32_t`,
+        group: "output",
+        type: "uint32_t",
+        refLabel: `${node.label}.out`
+      });
+    } else if (node.type === "compare" || node.type === "comp" || node.type === "logic_and" || node.type === "logic_or" || node.type === "logic_not" || node.type === "delay") {
+      pushOutput({
+        key: `out:${node.id}:out`,
+        label: `${node.label}.out \u2192 bool`,
+        group: "output",
+        type: "bool",
+        refLabel: `${node.label}.out`
+      });
+    } else if (node.type === "custom_c") {
+      const { outputs } = parseCustomCPorts(node.params);
+      for (const out of outputs) {
+        const short = getTypeShortLabel(out.type, out.arrayLen, out.customType);
+        pushOutput({
+          key: `out:${node.id}:${out.id}`,
+          label: `${node.label}.${out.name || out.id} \u2192 ${short}`,
+          group: "output",
+          type: out.type,
+          customType: out.customType,
+          arrayLen: out.arrayLen,
+          refLabel: `${node.label}.${out.name || out.id}`
+        });
+      }
+    }
+  }
+  return { canvasTypes, canvasOutputs };
+}
+function escapeRegExp(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+function checkCSyntax(code, inputs, outputs) {
+  const diags = [];
+  const seenNames = /* @__PURE__ */ new Set();
+  for (const p of [...inputs, ...outputs]) {
+    if (!p.name) {
+      diags.push({ line: 1, severity: "error", source: "semantic", message: "Input/output port name cannot be empty." });
+      continue;
+    }
+    if (!isValidCIdent(p.name)) {
+      diags.push({
+        line: 1,
+        severity: "error",
+        source: "semantic",
+        message: `Invalid C identifier "${p.name}". Use letters/digits/underscores and avoid C keywords.`
+      });
+    }
+    if (seenNames.has(p.name)) {
+      diags.push({
+        line: 1,
+        severity: "error",
+        source: "semantic",
+        message: `Duplicate parameter name "${p.name}" across inputs/outputs.`
+      });
+    }
+    seenNames.add(p.name);
+    if (p.type === "custom" && !isValidCTypeExpr(p.customType || "")) {
+      diags.push({
+        line: 1,
+        severity: "error",
+        source: "semantic",
+        message: `Invalid custom C type "${p.customType || ""}" on port "${p.name}". Example: Filter_1_state_t, UART_Regs *, or MyPacket_t.`
+      });
+    }
+  }
+  const rawLines = (code || "").replace(/\r\n/g, "\n").split("\n");
+  const cleanLines = [];
+  const stack = [];
+  const matchOpen = { ")": "(", "}": "{", "]": "[" };
+  const expectClose = { "(": ")", "{": "}", "[": "]" };
+  let inBlock = false;
+  let blockStartLine = 1;
+  for (let li = 0; li < rawLines.length; li++) {
+    const lineNum = li + 1;
+    const line = rawLines[li];
+    let stripped = "";
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      const next = line[i + 1];
+      if (inBlock) {
+        if (ch === "*" && next === "/") {
+          inBlock = false;
+          i++;
+          stripped += "  ";
+        } else {
+          stripped += " ";
+        }
+        continue;
+      }
+      if (ch === "/" && next === "/") {
+        break;
+      }
+      if (ch === "/" && next === "*") {
+        inBlock = true;
+        blockStartLine = lineNum;
+        i++;
+        stripped += "  ";
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        const quote = ch;
+        let closed = false;
+        let j = i + 1;
+        while (j < line.length) {
+          if (line[j] === "\\") {
+            j += 2;
+            continue;
+          }
+          if (line[j] === quote) {
+            closed = true;
+            j++;
+            break;
+          }
+          j++;
+        }
+        if (!closed) {
+          diags.push({
+            line: lineNum,
+            column: i + 1,
+            severity: "error",
+            source: "syntax",
+            message: quote === '"' ? "Unterminated string literal." : "Unterminated character literal."
+          });
+        }
+        stripped += quote + " " + quote;
+        i = j - 1;
+        continue;
+      }
+      stripped += ch;
+      if (ch === "(" || ch === "{" || ch === "[") {
+        stack.push({ ch, line: lineNum, col: i + 1 });
+      } else if (ch === ")" || ch === "}" || ch === "]") {
+        const top = stack.pop();
+        if (!top) {
+          diags.push({
+            line: lineNum,
+            column: i + 1,
+            severity: "error",
+            source: "syntax",
+            message: `Unmatched closing "${ch}".`
+          });
+        } else if (top.ch !== matchOpen[ch]) {
+          diags.push({
+            line: lineNum,
+            column: i + 1,
+            severity: "error",
+            source: "syntax",
+            message: `Mismatched bracket: expected "${expectClose[top.ch]}" (opened on line ${top.line}), found "${ch}".`
+          });
+        }
+      }
+    }
+    cleanLines.push(stripped);
+  }
+  if (inBlock) {
+    diags.push({
+      line: blockStartLine,
+      severity: "error",
+      source: "syntax",
+      message: 'Unterminated block comment (missing "*/").'
+    });
+  }
+  for (const unclosed of stack) {
+    diags.push({
+      line: unclosed.line,
+      column: unclosed.col,
+      severity: "error",
+      source: "syntax",
+      message: `Unclosed "${unclosed.ch}" (missing "${expectClose[unclosed.ch]}").`
+    });
+  }
+  let parenDepth = 0;
+  for (let li = 0; li < cleanLines.length; li++) {
+    const lineNum = li + 1;
+    const raw = rawLines[li];
+    const clean = cleanLines[li].trim();
+    const prevParenDepth = parenDepth;
+    for (const ch of clean) {
+      if (ch === "(") parenDepth++;
+      else if (ch === ")" && parenDepth > 0) parenDepth--;
+    }
+    if (!clean) continue;
+    if (raw.trimStart().startsWith("#")) continue;
+    if (/\belseif\b/.test(clean)) {
+      diags.push({
+        line: lineNum,
+        severity: "error",
+        source: "syntax",
+        message: 'Invalid keyword "elseif". In C/C++, use "else if".'
+      });
+    }
+    if (/\breturn\s+(?!;)[^;]+;/.test(clean)) {
+      const hint = outputs[0]?.name ? outputs[0].arrayLen && outputs[0].arrayLen > 1 ? `write to ${outputs[0].name}[i]` : `assign *${outputs[0].name} = ...;` : 'use "return;" without a value';
+      diags.push({
+        line: lineNum,
+        severity: "error",
+        source: "semantic",
+        message: `Function block has void return type; ${hint} instead of returning a value.`
+      });
+    }
+    if (prevParenDepth === 0 && parenDepth === 0) {
+      const nextClean = (cleanLines.slice(li + 1).find((l) => l.trim().length > 0) || "").trim();
+      const endsOk = /[;{},:\\]$/.test(clean);
+      const isControlHeader = /^(?:else\s+)?(?:if|for|while|switch)\s*\(.*\)$/.test(clean) || /^else$/.test(clean) || /^do$/.test(clean) || /^case\b.*:$/.test(clean) || /^default\s*:$/.test(clean);
+      const continued = nextClean.startsWith("{") || nextClean.startsWith(".") || nextClean.startsWith("->") || nextClean.startsWith("?") || nextClean.startsWith(":") || /^(?:[+\-*/%&|^]|&&|\|\|)/.test(nextClean) || /[+\-*/%&|^=<>?:,(]$/.test(clean);
+      if (!endsOk && !isControlHeader && !continued) {
+        diags.push({
+          line: lineNum,
+          severity: "warning",
+          source: "syntax",
+          message: 'Possible missing semicolon ";" at end of statement.'
+        });
+      }
+    }
+  }
+  const corpus = cleanLines.join("\n");
+  for (const out of outputs) {
+    if (!out.name || !isValidCIdent(out.name)) continue;
+    const esc = escapeRegExp(out.name);
+    const outInfo = resolveCustomPortCType(out);
+    const isArrayOrBuf = Boolean(out.arrayLen && out.arrayLen > 1 || outInfo.isString);
+    const written = isArrayOrBuf ? new RegExp(`\\b${esc}\\s*\\[`).test(corpus) || new RegExp(`\\b(memcpy|memset|strcpy|strncpy|snprintf)\\s*\\(\\s*${esc}\\b`).test(corpus) || new RegExp(`\\(\\s*void\\s*\\)\\s*${esc}\\b`).test(corpus) : new RegExp(`\\*\\s*${esc}\\s*([+\\-*/%&|^]?=)`).test(corpus) || new RegExp(`\\b${esc}\\s*->`).test(corpus) || new RegExp(`\\(\\s*\\*\\s*${esc}\\s*\\)\\s*\\.`).test(corpus) || new RegExp(`\\(\\s*void\\s*\\)\\s*${esc}\\b`).test(corpus) || new RegExp(`\\b${esc}\\b`).test(corpus);
+    if (!written) {
+      diags.push({
+        line: 1,
+        severity: "warning",
+        source: "semantic",
+        message: outInfo.isString ? `Output string buffer "${out.name}[${outInfo.bufLen}]" is never written in the function body.` : out.arrayLen && out.arrayLen > 1 ? `Output array "${out.name}[${out.arrayLen}]" is never written in the function body.` : `Output "*${out.name}" is never assigned in the function body.`
+      });
+    } else if (!isArrayOrBuf && !outInfo.isCustom && !new RegExp(`\\*\\s*${esc}\\s*([+\\-*/%&|^]?=)`).test(corpus) && !new RegExp(`\\(\\s*void\\s*\\)\\s*${esc}\\b`).test(corpus) && new RegExp(`\\b${esc}\\s*=`).test(corpus)) {
+      diags.push({
+        line: 1,
+        severity: "warning",
+        source: "semantic",
+        message: `Assigning "${out.name} = ..." overwrites the pointer address. Did you mean "*${out.name} = ..."?`
+      });
+    }
+  }
+  for (const inp of inputs) {
+    if (!inp.name || !isValidCIdent(inp.name)) continue;
+    const esc = escapeRegExp(inp.name);
+    if (!new RegExp(`\\b${esc}\\b`).test(corpus)) {
+      diags.push({
+        line: 1,
+        severity: "info",
+        source: "semantic",
+        message: `Input "${inp.name}" is unused (reference it or add "(void)${inp.name};").`
+      });
+    }
+  }
+  return diags;
+}
+
 // shared/catalog.ts
+var GRID_SIZE = 16;
+function snapToGrid(value) {
+  return Math.round(value / GRID_SIZE) * GRID_SIZE;
+}
 var MCU_INFO = {
   partNumber: "MSPM0G3507SRHB",
   boardName: "WeAct Studio MSPM0G3507SRHB",
@@ -939,8 +1636,8 @@ var COMPONENT_CATALOG = [
     name: "Custom C Code Block",
     shortName: "Custom C",
     category: "code_control",
-    description: "User-editable C snippet integrated directly into the deterministic main loop.",
-    width: 144,
+    description: "Typed C/C++ function block with configurable inputs, outputs (scalar or array), live syntax checks, and 1:1 codegen.",
+    width: 160,
     height: 96,
     theme: "purple",
     symbol: "custom_c",
@@ -948,12 +1645,175 @@ var COMPONENT_CATALOG = [
       { id: "in", label: "in", direction: "in", domain: "digital", side: "left", yOffset: 64 },
       { id: "out", label: "out", direction: "out", domain: "digital", side: "right", yOffset: 64 }
     ],
-    defaultParams: { code: "uint32_t out = in;\n(void)out;" },
-    paramSchema: [{ key: "code", label: "C Implementation", type: "code" }]
+    defaultParams: {
+      code: "*out = in;",
+      inputsJson: JSON.stringify([{ id: "in", name: "in", type: "uint32_t" }]),
+      outputsJson: JSON.stringify([{ id: "out", name: "out", type: "uint32_t" }])
+    },
+    paramSchema: [{ key: "code", label: "C/C++ Implementation", type: "code" }]
+  },
+  {
+    type: "exec_region",
+    name: "While Loop / Execution Region",
+    shortName: "Loop / Region",
+    category: "code_control",
+    description: "Visual frame for while(1) Main Loop, Init (setup), Periodic SysTick, ISR, or callable Sub-Loop (for N / while / do-while).",
+    width: 464,
+    height: 192,
+    theme: "blue",
+    symbol: "exec_region",
+    ports: [],
+    defaultParams: {
+      regionKind: "main_loop",
+      periodMs: 1e3,
+      loopMode: "count",
+      loopCount: 10,
+      loopCond: "true",
+      maxIterations: 1e3,
+      width: 464,
+      height: 192
+    },
+    paramSchema: [
+      {
+        key: "regionKind",
+        label: "Execution Context",
+        type: "select",
+        options: [
+          { value: "main_loop", label: "Main Loop \u2014 while (1) [unique]" },
+          { value: "init", label: "Init / Setup \u2014 once before while (1) [unique]" },
+          { value: "periodic", label: "Periodic \u2014 SysTick Timer (every N ms)" },
+          { value: "sub_loop", label: "Sub-Loop \u2014 Callable (for / while / do-while)" },
+          { value: "isr", label: "ISR \u2014 Interrupt Context" }
+        ]
+      },
+      { key: "periodMs", label: "Period", type: "number", unit: "ms", min: 1, max: 6e4 },
+      {
+        key: "loopMode",
+        label: "Sub-Loop Mode",
+        type: "select",
+        options: [
+          { value: "count", label: "Repeat N Times \u2014 for (i < N)" },
+          { value: "while", label: "Conditional \u2014 while (cond)" },
+          { value: "do_while", label: "Post-Check \u2014 do { } while (cond)" }
+        ]
+      },
+      { key: "loopCount", label: "Repeat Count (N)", type: "number", min: 1, max: 1e6 },
+      { key: "loopCond", label: "While Condition (C expr)", type: "text" },
+      { key: "maxIterations", label: "Safety Max Iterations (0 = off)", type: "number", min: 0, max: 1e6 },
+      { key: "width", label: "Frame Width", type: "number", unit: "px", min: 192, max: 1600 },
+      { key: "height", label: "Frame Height", type: "number", unit: "px", min: 128, max: 1200 }
+    ]
+  },
+  {
+    type: "call_region",
+    name: "Call Sub-Loop / Function",
+    shortName: "Call Loop",
+    category: "code_control",
+    description: "Calls a callable Sub-Loop frame (for / while / do-while) from Init, Main Loop, Periodic, or another Sub-Loop (nested loop).",
+    width: 144,
+    height: 64,
+    theme: "purple",
+    symbol: "call_region",
+    ports: [],
+    defaultParams: {
+      targetRegion: ""
+    },
+    paramSchema: [
+      { key: "targetRegion", label: "Target Sub-Loop", type: "text" }
+    ]
   }
 ];
 function getComponentDef(type) {
   return COMPONENT_CATALOG.find((c) => c.type === type);
+}
+function getNodeGeometry(node) {
+  const def = getComponentDef(node.type);
+  if (!def) return { width: 144, height: 80, ports: [] };
+  if (node.type === "exec_region") {
+    const w = snapToGrid(Math.max(192, Math.min(1600, Number(node.params.width ?? def.width) || def.width)));
+    const h = snapToGrid(Math.max(128, Math.min(1200, Number(node.params.height ?? def.height) || def.height)));
+    return { width: w, height: h, ports: [] };
+  }
+  if (node.type !== "custom_c") {
+    return { width: def.width, height: def.height, ports: def.ports };
+  }
+  const { inputs, outputs } = parseCustomCPorts(node.params);
+  const startY = 64;
+  const rowCount = Math.max(inputs.length, outputs.length, 1);
+  const height = snapToGrid(Math.max(96, startY + (rowCount - 1) * GRID_SIZE + 32));
+  const maxInLen = inputs.reduce((m, p) => Math.max(m, (p.name || p.id).length), 0);
+  const maxOutLen = outputs.reduce((m, p) => Math.max(m, (p.name || p.id).length), 0);
+  const rawW = Math.max(160, (maxInLen + maxOutLen) * 6.5 + 48);
+  const width = Math.max(160, Math.ceil(rawW / GRID_SIZE) * GRID_SIZE);
+  const ports = [];
+  inputs.forEach((inp, idx) => {
+    const shortType = getTypeShortLabel(inp.type, inp.arrayLen, inp.customType);
+    ports.push({
+      id: inp.id,
+      label: `${inp.name || inp.id} (${shortType})`,
+      direction: "in",
+      domain: "digital",
+      side: "left",
+      yOffset: startY + idx * GRID_SIZE
+    });
+  });
+  outputs.forEach((out, idx) => {
+    const shortType = getTypeShortLabel(out.type, out.arrayLen, out.customType);
+    ports.push({
+      id: out.id,
+      label: `${out.name || out.id} (${shortType})`,
+      direction: "out",
+      domain: "digital",
+      side: "right",
+      yOffset: startY + idx * GRID_SIZE
+    });
+  });
+  return { width, height, ports };
+}
+function getNodeExecutionRegion(graph, node) {
+  if (node.type === "exec_region") return void 0;
+  const geom = getNodeGeometry(node);
+  const cx = node.x + geom.width / 2;
+  const cy = node.y + geom.height / 2;
+  let best;
+  let bestArea = Infinity;
+  for (const r of graph.nodes) {
+    if (r.type !== "exec_region") continue;
+    const rg = getNodeGeometry(r);
+    if (cx >= r.x && cx <= r.x + rg.width && cy >= r.y && cy <= r.y + rg.height) {
+      const area = rg.width * rg.height;
+      if (area < bestArea) {
+        bestArea = area;
+        best = r;
+      }
+    }
+  }
+  return best;
+}
+function createBlankSchematic() {
+  return {
+    viewport: { x: 24, y: 18, zoom: 1 },
+    nodes: [
+      {
+        id: "reg_main",
+        type: "exec_region",
+        label: "Main_Loop",
+        x: 48,
+        y: 48,
+        params: {
+          regionKind: "main_loop",
+          periodMs: 1e3,
+          loopMode: "count",
+          loopCount: 10,
+          loopCond: "true",
+          maxIterations: 1e3,
+          width: 576,
+          height: 224
+        }
+      }
+    ],
+    edges: []
+  };
 }
 function createStarterSchematic() {
   return {
@@ -985,7 +1845,7 @@ function createStarterSchematic() {
         id: "vref_1",
         type: "vref",
         label: "Vref 1.4V",
-        x: 240,
+        x: 208,
         y: 224,
         params: { voltage: "1.4V" }
       },
@@ -993,7 +1853,7 @@ function createStarterSchematic() {
         id: "vss_1",
         type: "vss_gnd",
         label: "Vss_1",
-        x: 320,
+        x: 304,
         y: 272,
         params: { netName: "VSS" }
       },
@@ -1526,6 +2386,182 @@ function isDomainCompatible(srcNode, srcPort, dstNode, dstPort) {
   const msg = `Domain mismatch: cannot connect ${s.toUpperCase()} (${srcNode.label}.${srcPort.label}) to ${d.toUpperCase()} (${dstNode.label}.${dstPort.label}).`;
   return { ok: false, reason: msg };
 }
+function checkSignalSemantics(srcNode, srcPort, dstNode, dstPort) {
+  const sType = srcNode.type;
+  const dType = dstNode.type;
+  const sId = srcPort.id;
+  const dId = dstPort.id;
+  if (sType === "vref") {
+    if (!((dType === "adc12" || dType === "dac12") && dId === "vref")) {
+      return {
+        ok: false,
+        code: "DRC_VREF_TARGET",
+        reason: `Vref output (${srcNode.label}) may only drive ADC12.vref or DAC12.vref, not ${dstNode.label}.${dstPort.label}.`
+      };
+    }
+    return { ok: true };
+  }
+  if (sType === "vss_gnd") {
+    const validNeg = dType === "adc12" && dId === "v_in_neg" || dType === "opa" && dId === "in_neg" || dType === "comp" && dId === "in_neg";
+    if (!validNeg) {
+      return {
+        ok: false,
+        code: "DRC_GND_TARGET",
+        reason: `Ground node (${srcNode.label}) may only connect to analog negative reference inputs (ADC v_in-, OPA -, COMP -), not ${dstNode.label}.${dstPort.label}.`
+      };
+    }
+    return { ok: true };
+  }
+  if (srcPort.domain === "comm" || dstPort.domain === "comm") {
+    const allowedComm = sType === "uart" && sId === "tx" && dType === "pin_uart" && dId === "in" || sType === "pin_uart_rx" && sId === "out" && dType === "uart" && dId === "rx" || sType === "i2c" && sId === "bus" && dType === "pin_i2c" && dId === "in" || sType === "spi" && sId === "bus" && dType === "pin_spi" && dId === "in" || sType === "mcan" && sId === "tx" && dType === "pin_mcan_tx" && dId === "in" || sType === "pin_mcan_rx" && sId === "out" && dType === "mcan" && dId === "rx";
+    if (!allowedComm) {
+      return {
+        ok: false,
+        code: "DRC_PROTOCOL_MISMATCH",
+        reason: `Protocol mismatch: cannot connect ${srcNode.label}.${srcPort.label} (${sType}) to ${dstNode.label}.${dstPort.label} (${dType}). Match UART\u2194UART, I2C\u2194I2C, SPI\u2194SPI, and CAN-FD\u2194CAN-FD pins.`
+      };
+    }
+    return { ok: true };
+  }
+  if (srcPort.domain === "clock") {
+    if (sType === "sysclock" && sId === "clk") {
+      const validClkTargets = /* @__PURE__ */ new Set([
+        "timer_g:clk",
+        "pwm_timer:clk",
+        "uart:clk",
+        "i2c:clk",
+        "spi:clk",
+        "mcan:clk",
+        "filter_lp:clk"
+      ]);
+      if (!validClkTargets.has(`${dType}:${dId}`)) {
+        return {
+          ok: false,
+          code: "DRC_CLOCK_TARGET",
+          reason: `System clock (${srcNode.label}.clk) may only drive peripheral 'clk' inputs (not event triggers like ${dstNode.label}.${dstPort.label}).`
+        };
+      }
+      return { ok: true };
+    }
+    if (sType === "timer_g" && sId === "tc") {
+      const validTrigTargets = /* @__PURE__ */ new Set(["adc12:soc", "dma:drq"]);
+      if (!validTrigTargets.has(`${dType}:${dId}`)) {
+        return {
+          ok: false,
+          code: "DRC_TRIGGER_TARGET",
+          reason: `Timer terminal-count pulse (${srcNode.label}.tc) may only trigger event inputs (ADC.soc or DMA.drq), not ${dstNode.label}.${dstPort.label}.`
+        };
+      }
+      return { ok: true };
+    }
+  }
+  if (srcPort.domain === "isr") {
+    const validIsrTarget = dType === "isr_event" && dId === "in" || dType === "rtos_task" && dId === "trig";
+    if (!validIsrTarget) {
+      return {
+        ok: false,
+        code: "DRC_ISR_TARGET",
+        reason: `Interrupt/Event signal (${srcNode.label}.${srcPort.label}) may only drive ISR Handler or Periodic Task trigger ports.`
+      };
+    }
+    return { ok: true };
+  }
+  if (srcPort.domain === "analog") {
+    const validAnalogSrc = sType === "pin_analog_in" && sId === "out" || sType === "opa" && sId === "out" || sType === "dac12" && sId === "out";
+    const validAnalogDst = dType === "adc12" && (dId === "v_in_pos" || dId === "v_in_neg") || dType === "opa" && (dId === "in_pos" || dId === "in_neg") || dType === "comp" && (dId === "in_pos" || dId === "in_neg");
+    if (!validAnalogSrc || !validAnalogDst) {
+      return {
+        ok: false,
+        code: "DRC_ANALOG_TARGET",
+        reason: `Invalid analog route: ${srcNode.label}.${srcPort.label} cannot drive ${dstNode.label}.${dstPort.label}.`
+      };
+    }
+    return { ok: true };
+  }
+  if (srcPort.domain === "digital") {
+    const isPwmOut = sType === "pwm_timer" && (sId === "pwm0" || sId === "pwm1");
+    const isPwmPin = dType === "pin_pwm_out" && dId === "in";
+    if (isPwmOut && !isPwmPin) {
+      return {
+        ok: false,
+        code: "DRC_PWM_TARGET",
+        reason: `Hardware PWM output (${srcNode.label}.${srcPort.label}) may only connect to a PWM Output Pin (IOMUX timer CCP pad), not ${dstNode.label}.${dstPort.label}.`
+      };
+    }
+    if (isPwmPin && !isPwmOut) {
+      return {
+        ok: false,
+        code: "DRC_PWM_SOURCE",
+        reason: `PWM Output Pin (${dstNode.label}) requires a Timer PWM output (pwm0/pwm1), not ${srcNode.label}.${srcPort.label}.`
+      };
+    }
+    const multiBitSources = /* @__PURE__ */ new Set(["adc12", "filter_lp", "mathacl", "pid"]);
+    const oneBitSources = /* @__PURE__ */ new Set([
+      "pin_digital_in",
+      "logic_and",
+      "logic_or",
+      "logic_not",
+      "compare",
+      "comp",
+      "ctrl_reg",
+      "rtos_task",
+      "delay",
+      "custom_c"
+    ]);
+    if (dType === "pin_digital_out" && multiBitSources.has(sType)) {
+      return {
+        ok: false,
+        code: "DRC_WIDTH_MISMATCH",
+        reason: `Bus width mismatch: ${srcNode.label}.${srcPort.label} is a multi-bit data bus and cannot directly drive 1-bit Digital Output Pin ${dstNode.label}. Route through a Compare block first.`
+      };
+    }
+    if (dType === "filter_lp" && dId === "in") {
+      const validDspSrc = /* @__PURE__ */ new Set(["adc12", "filter_lp", "mathacl", "pid", "ctrl_reg", "custom_c"]);
+      if (!validDspSrc.has(sType)) {
+        return {
+          ok: false,
+          code: "DRC_DSP_SOURCE",
+          reason: `DSP Filter input (${dstNode.label}.in) expects numeric sample data (ADC, Filter, MATHACL, PID, or CtrlReg), not 1-bit ${srcNode.label}.${srcPort.label}.`
+        };
+      }
+    }
+    if (dType === "pid" && (dId === "sp" || dId === "fb")) {
+      const validPidSrc = /* @__PURE__ */ new Set(["adc12", "filter_lp", "mathacl", "pid", "ctrl_reg", "custom_c"]);
+      if (!validPidSrc.has(sType)) {
+        return {
+          ok: false,
+          code: "DRC_PID_SOURCE",
+          reason: `PID input (${dstNode.label}.${dstPort.label}) expects numeric data (ADC, Filter, MATHACL, or CtrlReg), not ${srcNode.label}.${srcPort.label}.`
+        };
+      }
+    }
+    if ((dType === "logic_and" || dType === "logic_or" || dType === "logic_not") && !oneBitSources.has(sType)) {
+      return {
+        ok: false,
+        code: "DRC_LOGIC_SOURCE",
+        reason: `Logic gate (${dstNode.label}) expects a digital bit/register input (Button, Gate, Compare, COMP, CtrlReg), not ${srcNode.label}.${srcPort.label}.`
+      };
+    }
+    if (dType === "dac12" && dId === "data") {
+      const validDacSrc = /* @__PURE__ */ new Set(["adc12", "filter_lp", "mathacl", "pid", "ctrl_reg", "rtos_task", "custom_c"]);
+      if (!validDacSrc.has(sType)) {
+        return {
+          ok: false,
+          code: "DRC_DAC_SOURCE",
+          reason: `DAC12 data input (${dstNode.label}.data) expects numeric sample data or waveform task, not ${srcNode.label}.${srcPort.label}.`
+        };
+      }
+    }
+    if (dType === "delay" && dId === "in" && multiBitSources.has(sType)) {
+      return {
+        ok: false,
+        code: "DRC_DELAY_SOURCE",
+        reason: `Delay enable input (${dstNode.label}.en) expects a 1-bit enable/task signal, not multi-bit ${srcNode.label}.${srcPort.label}.`
+      };
+    }
+  }
+  return { ok: true };
+}
 function checkWireCompatibility(graph, aNode, aPort, bNode, bPort, ignoreEdgeId) {
   if (aNode.id === bNode.id) {
     return {
@@ -1578,12 +2614,13 @@ function checkWireCompatibility(graph, aNode, aPort, bNode, bPort, ignoreEdgeId)
       message: `Multi-driver conflict on input ${dstNode.label}.${dstPort.label}: already driven by another wire.`
     };
   }
-  if (srcNode.type === "vref" && dstPort.domain === "power" && dstPort.id !== "vref") {
+  const sem = checkSignalSemantics(srcNode, srcPort, dstNode, dstPort);
+  if (!sem.ok) {
     return {
       allowed: false,
       severity: "error",
-      code: "DRC_VREF_TARGET",
-      message: `Vref output must connect to a peripheral 'vref' input pin, not ${dstNode.label}.${dstPort.label}.`
+      code: sem.code || "DRC_SIGNAL_MISMATCH",
+      message: sem.reason || "Incompatible signal connection."
     };
   }
   return {
@@ -1648,10 +2685,8 @@ function runSchematicDRC(graph) {
       pushErr("DRC_DANGLING_WIRE", `Dangling wire ${edge.id}: endpoint block no longer exists.`, { edgeId: edge.id });
       continue;
     }
-    const srcDef = getComponentDef(srcNode.type);
-    const dstDef = getComponentDef(dstNode.type);
-    const srcPort = srcDef?.ports.find((p) => p.id === edge.sourcePortId);
-    const dstPort = dstDef?.ports.find((p) => p.id === edge.targetPortId);
+    const srcPort = getNodeGeometry(srcNode).ports.find((p) => p.id === edge.sourcePortId);
+    const dstPort = getNodeGeometry(dstNode).ports.find((p) => p.id === edge.targetPortId);
     if (!srcPort || !dstPort) {
       pushErr(
         "DRC_MISSING_PORT",
@@ -1849,6 +2884,15 @@ function runSchematicDRC(graph) {
               `Peripheral mismatch: ${src.label} uses ${pwmInst}, but ${node.label} is mapped to ${pinSig}.`,
               { edgeId: edge.id, nodeId: node.id, pin: String(node.pin || node.params.pin || "") }
             );
+          } else if (pinSig) {
+            const expectedCc = edge.sourcePortId === "pwm1" ? "_C1" : src.params.ccChannel === "CC1" ? "_C1" : "_C0";
+            if (!pinSig.endsWith(expectedCc)) {
+              pushErr(
+                "DRC_PWM_CHANNEL_MISMATCH",
+                `PWM channel mismatch: ${src.label}.${edge.sourcePortId} expects *${expectedCc}, but ${node.label} is mapped to ${pinSig}.`,
+                { edgeId: edge.id, nodeId: node.id, pin: String(node.pin || node.params.pin || "") }
+              );
+            }
           }
         }
       }
@@ -1863,6 +2907,12 @@ function runSchematicDRC(graph) {
             pushErr(
               "DRC_UART_INSTANCE_MISMATCH",
               `Peripheral mismatch: ${src.label} uses ${uartInst}, but ${node.label} is mapped to ${pinSig}.`,
+              { edgeId: edge.id, nodeId: node.id, pin: String(node.pin || node.params.pin || "") }
+            );
+          } else if (pinSig && !pinSig.endsWith("_TX") && !pinSig.endsWith("_RTS")) {
+            pushErr(
+              "DRC_UART_DIR_MISMATCH",
+              `Direction mismatch: ${src.label}.tx cannot drive ${pinSig} on ${node.label}. Select a UART TX pin.`,
               { edgeId: edge.id, nodeId: node.id, pin: String(node.pin || node.params.pin || "") }
             );
           }
@@ -1911,6 +2961,39 @@ function runSchematicDRC(graph) {
             pushErr(
               "DRC_SPI_INSTANCE_MISMATCH",
               `Peripheral mismatch: ${src.label} uses ${inst}, but ${node.label} is mapped to ${pinSig}.`,
+              { edgeId: edge.id, nodeId: node.id, pin: String(node.pin || node.params.pin || "") }
+            );
+          }
+        }
+      }
+    } else if (node.type === "pin_mcan_tx") {
+      const pinSig = String(node.signal || node.params.signal || "").toUpperCase();
+      if (pinSig && pinSig !== "CANFD0_TX") {
+        pushErr("DRC_MCAN_SIGNAL_MISMATCH", `${node.label} must be mapped to CANFD0_TX, not ${pinSig}.`, {
+          nodeId: node.id,
+          pin: String(node.pin || node.params.pin || "")
+        });
+      }
+    } else if (node.type === "pin_mcan_rx") {
+      const pinSig = String(node.signal || node.params.signal || "").toUpperCase();
+      if (pinSig && pinSig !== "CANFD0_RX") {
+        pushErr("DRC_MCAN_SIGNAL_MISMATCH", `${node.label} must be mapped to CANFD0_RX, not ${pinSig}.`, {
+          nodeId: node.id,
+          pin: String(node.pin || node.params.pin || "")
+        });
+      }
+    } else if (node.type === "pin_analog_in") {
+      const pinSig = String(node.signal || node.params.signal || "").toUpperCase();
+      const outgoing = graph.edges.filter((e) => e.sourceNodeId === node.id);
+      for (const edge of outgoing) {
+        const dst = nodeMap.get(edge.targetNodeId);
+        if (dst && (dst.type === "adc12" || dst.type === "opa" || dst.type === "comp")) {
+          const inst = String(dst.params.instance || "").toUpperCase();
+          const sigPrefix = pinSig.split("_")[0];
+          if (inst && sigPrefix && (dst.type === "adc12" && sigPrefix.startsWith("ADC") || dst.type === "opa" && sigPrefix.startsWith("OPA") || dst.type === "comp" && sigPrefix.startsWith("COMP")) && sigPrefix !== inst) {
+            pushErr(
+              "DRC_ANALOG_INSTANCE_MISMATCH",
+              `Peripheral mismatch: ${node.label} uses ${pinSig}, but connected block ${dst.label} is configured as ${inst}.`,
               { edgeId: edge.id, nodeId: node.id, pin: String(node.pin || node.params.pin || "") }
             );
           }
@@ -1970,6 +3053,144 @@ function runSchematicDRC(graph) {
         `Duplicate C identifier '${ident}': rename one of ${nodes.map((n) => n.label).join(", ")}.`,
         { nodeId: nodes[0].id }
       );
+    }
+  }
+  const execRegions = graph.nodes.filter((n) => n.type === "exec_region");
+  const mainLoops = execRegions.filter((r) => String(r.params.regionKind || "main_loop") === "main_loop");
+  const initRegions = execRegions.filter((r) => String(r.params.regionKind || "main_loop") === "init");
+  const regionById = new Map(execRegions.map((r) => [r.id, r]));
+  if (mainLoops.length > 1) {
+    for (const r of mainLoops) errorNodeIds.add(r.id);
+    pushErr(
+      "DRC_MULTI_MAIN_LOOP",
+      `Only one Main Loop (while 1) region is allowed. Found ${mainLoops.length}: ${mainLoops.map((r) => r.label).join(", ")}.`,
+      { nodeId: mainLoops[0].id }
+    );
+  }
+  if (initRegions.length > 1) {
+    for (const r of initRegions) errorNodeIds.add(r.id);
+    pushErr(
+      "DRC_MULTI_INIT_REGION",
+      `Only one Init / Setup region is allowed. Found ${initRegions.length}: ${initRegions.map((r) => r.label).join(", ")}.`,
+      { nodeId: initRegions[0].id }
+    );
+  }
+  for (const r of execRegions) {
+    const kind = String(r.params.regionKind || "main_loop");
+    if (kind === "sub_loop") {
+      const mode = String(r.params.loopMode || "count");
+      if (mode === "count") {
+        const count = Number(r.params.loopCount ?? 1);
+        if (!Number.isInteger(count) || count < 1) {
+          pushErr("DRC_LOOP_COUNT", `Sub-Loop ${r.label}: Repeat Count (N) must be an integer >= 1.`, { nodeId: r.id });
+        }
+      } else {
+        const cond = String(r.params.loopCond || "").trim();
+        if (!cond) {
+          pushErr("DRC_LOOP_COND", `Sub-Loop ${r.label}: While Condition cannot be empty.`, { nodeId: r.id });
+        }
+        const maxIter = Number(r.params.maxIterations ?? 0);
+        if (maxIter === 0) {
+          pushWarn(
+            "DRC_LOOP_UNBOUNDED",
+            `Sub-Loop ${r.label}: Safety Max Iterations is 0 (unlimited). Ensure the condition eventually becomes false.`,
+            { nodeId: r.id }
+          );
+        }
+      }
+    }
+  }
+  const callNodes = graph.nodes.filter((n) => n.type === "call_region");
+  const subLoopEdges = /* @__PURE__ */ new Map();
+  for (const call of callNodes) {
+    const targetId = String(call.params.targetRegion || "").trim();
+    if (!targetId) {
+      pushErr("DRC_CALL_TARGET_MISSING", `${call.label}: Select a target Sub-Loop region to call.`, { nodeId: call.id });
+      continue;
+    }
+    const target = regionById.get(targetId);
+    if (!target) {
+      pushErr("DRC_CALL_TARGET_MISSING", `${call.label}: Target Sub-Loop '${targetId}' no longer exists.`, { nodeId: call.id });
+      continue;
+    }
+    if (String(target.params.regionKind || "main_loop") !== "sub_loop") {
+      pushErr(
+        "DRC_CALL_INVALID_TARGET",
+        `${call.label}: Target '${target.label}' must be a Sub-Loop region (not ${String(target.params.regionKind || "main_loop")}).`,
+        { nodeId: call.id }
+      );
+      continue;
+    }
+    const enclosing = getNodeExecutionRegion(graph, call);
+    if (enclosing && String(enclosing.params.regionKind || "main_loop") === "sub_loop") {
+      const list = subLoopEdges.get(enclosing.id) ?? [];
+      list.push(target.id);
+      subLoopEdges.set(enclosing.id, list);
+    }
+  }
+  const visitState = /* @__PURE__ */ new Map();
+  const dfsCycle = (id, stack) => {
+    visitState.set(id, 1);
+    const nexts = subLoopEdges.get(id) ?? [];
+    for (const nxt of nexts) {
+      const st = visitState.get(nxt) ?? 0;
+      if (st === 1) {
+        const cycleIds = stack.slice(stack.indexOf(nxt)).concat(nxt);
+        const cycleLabels = cycleIds.map((cid) => regionById.get(cid)?.label || cid).join(" \u2192 ");
+        for (const cid of cycleIds) errorNodeIds.add(cid);
+        pushErr("DRC_CALL_CYCLE", `Recursive Sub-Loop call cycle detected: ${cycleLabels}.`, { nodeId: nxt });
+      } else if (st === 0) {
+        dfsCycle(nxt, [...stack, nxt]);
+      }
+    }
+    visitState.set(id, 2);
+  };
+  for (const r of execRegions) {
+    if (String(r.params.regionKind || "main_loop") === "sub_loop" && (visitState.get(r.id) ?? 0) === 0) {
+      dfsCycle(r.id, [r.id]);
+    }
+  }
+  for (const node of graph.nodes) {
+    if (node.type === "custom_c") {
+      const { inputs, outputs } = parseCustomCPorts(node.params);
+      const hasExplicitIo = typeof node.params.inputsJson === "string" || typeof node.params.outputsJson === "string";
+      const diags = checkCSyntax(String(node.params.code || ""), inputs, outputs);
+      for (const d of diags) {
+        if (d.severity === "error") {
+          errorNodeIds.add(node.id);
+          pushErr("DRC_CUSTOM_C_SYNTAX", `${node.label} (line ${d.line}): ${d.message}`, {
+            nodeId: node.id,
+            line: d.line,
+            source: "compiler"
+          });
+        } else if (d.severity === "warning" && hasExplicitIo) {
+          warningNodeIds.add(node.id);
+          pushWarn("DRC_CUSTOM_C_WARN", `${node.label} (line ${d.line}): ${d.message}`, {
+            nodeId: node.id,
+            line: d.line,
+            source: "compiler"
+          });
+        }
+      }
+    } else if (node.type === "rtos_task" || node.type === "isr_event") {
+      const bodyKey = node.type === "rtos_task" ? "taskCode" : "handlerCode";
+      const code = String(node.params[bodyKey] || "");
+      if (!code.trim()) continue;
+      const diags = checkCSyntax(code, [], []);
+      for (const d of diags) {
+        if (d.severity === "error") {
+          errorNodeIds.add(node.id);
+          pushErr(
+            node.type === "rtos_task" ? "DRC_TASK_C_SYNTAX" : "DRC_ISR_C_SYNTAX",
+            `${node.label} (line ${d.line}): ${d.message}`,
+            {
+              nodeId: node.id,
+              line: d.line,
+              source: "compiler"
+            }
+          );
+        }
+      }
     }
   }
   return {
@@ -2039,10 +3260,10 @@ function getConnectedSources(graph, targetNodeId, targetPortId) {
 }
 function computeSyspllConfig(targetMhz) {
   const clamped = Math.min(80, Math.max(40, Math.round(targetMhz)));
-  if (clamped >= 76) return { qdiv: 9, actualMhz: 80 };
-  if (clamped >= 60) return { qdiv: 7, actualMhz: 64 };
-  if (clamped >= 44) return { qdiv: 5, actualMhz: 48 };
-  return { qdiv: 4, actualMhz: 40 };
+  if (clamped >= 76) return { qdiv: 9, vcoMhz: 160, actualMhz: 80 };
+  if (clamped >= 60) return { qdiv: 7, vcoMhz: 128, actualMhz: 64 };
+  if (clamped >= 44) return { qdiv: 5, vcoMhz: 96, actualMhz: 48 };
+  return { qdiv: 4, vcoMhz: 80, actualMhz: 40 };
 }
 function computeTimerDivider(clockHz, periodMs) {
   const divs = [1, 2, 3, 4, 5, 6, 7, 8];
@@ -2113,6 +3334,9 @@ function generateProjectCode(projectName, graph) {
   const taskNodes = graph.nodes.filter((n) => n.type === "rtos_task");
   const delayNodes = graph.nodes.filter((n) => n.type === "delay");
   const customCNodes = graph.nodes.filter((n) => n.type === "custom_c");
+  const execRegions = graph.nodes.filter((n) => n.type === "exec_region");
+  const periodicRegions = execRegions.filter((n) => n.params.regionKind === "periodic");
+  const needsSysTick = systickNodes.length > 0 || taskNodes.length > 0 || periodicRegions.length > 0 || delayNodes.some((d) => d.params.mode !== "BLOCKING");
   const pinNodes = graph.nodes.filter((n) => n.type.startsWith("pin_"));
   const assignments = extractPinAssignments("local", graph);
   const mainClock = clockNodes[0];
@@ -2221,6 +3445,11 @@ function generateProjectCode(projectName, graph) {
     hLines.push(`#define ${id}_PERIOD_CYCLES            (${reload}U)`);
     hLines.push(``);
   }
+  if (systickNodes.length === 0 && periodicRegions.length > 0) {
+    const reload = Math.min(16777215, Math.max(1, Math.round(mclkHz / 1e3)));
+    hLines.push(`#define SYSTICK_AUTO_PERIOD_CYCLES       (${reload}U)`);
+    hLines.push(``);
+  }
   for (const node of dmaNodes) {
     const id = sanitizeCIdent(node.label).toUpperCase();
     const ch = String(node.params.channel || "DMA_CH0").replace("DMA_CH", "");
@@ -2280,7 +3509,7 @@ function generateProjectCode(projectName, graph) {
     hLines.push(`extern volatile uint32_t g_${sanitizeCIdent(r.label)};`);
   }
   if (ctrlRegNodes.length || statRegNodes.length) hLines.push(``);
-  if (systickNodes.length > 0 || taskNodes.length > 0 || delayNodes.some((d) => d.params.mode !== "BLOCKING")) {
+  if (needsSysTick) {
     hLines.push(`extern volatile uint32_t g_systick_ms;`);
     hLines.push(``);
   }
@@ -2325,11 +3554,15 @@ function generateProjectCode(projectName, graph) {
     hLines.push(`extern volatile bool g_${id}_due;`);
     hLines.push(`void ${id}_run(void);`);
   }
+  for (const reg of periodicRegions) {
+    const rid = sanitizeCIdent(reg.label);
+    hLines.push(`extern volatile bool g_${rid}_due;`);
+  }
   for (const node of delayNodes) {
     const id = sanitizeCIdent(node.label);
     hLines.push(node.params.mode === "BLOCKING" ? `void ${id}_wait(void);` : `bool ${id}_elapsed(void);`);
   }
-  if (taskNodes.length || delayNodes.length) hLines.push(``);
+  if (taskNodes.length || periodicRegions.length || delayNodes.length) hLines.push(``);
   hLines.push(`void SYSCFG_DL_init(void);`);
   hLines.push(`void SYSCFG_DL_SYSCTL_init(void);`);
   if (pinNodes.length > 0) hLines.push(`void SYSCFG_DL_GPIO_init(void);`);
@@ -2339,7 +3572,7 @@ function generateProjectCode(projectName, graph) {
   if (dacNodes.length > 0) hLines.push(`void SYSCFG_DL_DAC12_init(void);`);
   if (compNodes.length > 0) hLines.push(`void SYSCFG_DL_COMP_init(void);`);
   if (timerNodes.length > 0 || pwmNodes.length > 0) hLines.push(`void SYSCFG_DL_Timer_init(void);`);
-  if (systickNodes.length > 0) hLines.push(`void SYSCFG_DL_SYSTICK_init(void);`);
+  if (systickNodes.length > 0 || periodicRegions.length > 0) hLines.push(`void SYSCFG_DL_SYSTICK_init(void);`);
   if (dmaNodes.length > 0) hLines.push(`void SYSCFG_DL_DMA_init(void);`);
   if (rtcNodes.length > 0) hLines.push(`void SYSCFG_DL_RTC_init(void);`);
   if (mathaclNodes.length > 0) hLines.push(`void SYSCFG_DL_MATHACL_init(void);`);
@@ -2352,7 +3585,7 @@ function generateProjectCode(projectName, graph) {
   if (usePll) {
     cLines.push(`static const DL_SYSCTL_SYSPLLConfig gSYSPLLConfig = {`);
     cLines.push(`    .inputFreq              = DL_SYSCTL_SYSPLL_INPUT_FREQ_16_32_MHZ,`);
-    cLines.push(`    .rDivClk2x              = 1, /* Divide 160 MHz VCO by 2 -> 80 MHz CLK2X */`);
+    cLines.push(`    .rDivClk2x              = 3, /* f_CLK2X = (2 * ${pll.vcoMhz} MHz VCO) / (3 + 1) = ${pll.actualMhz} MHz */`);
     cLines.push(`    .rDivClk1               = 0,`);
     cLines.push(`    .rDivClk0               = 0,`);
     cLines.push(`    .enableCLK2x            = DL_SYSCTL_SYSPLL_CLK2X_ENABLE,`);
@@ -2373,10 +3606,13 @@ function generateProjectCode(projectName, graph) {
     cLines.push(`volatile uint32_t g_${sanitizeCIdent(r.label)} = 0U;`);
   }
   if (ctrlRegNodes.length || statRegNodes.length) cLines.push(``);
-  if (systickNodes.length > 0 || taskNodes.length > 0 || delayNodes.some((d) => d.params.mode !== "BLOCKING")) {
+  if (needsSysTick) {
     cLines.push(`volatile uint32_t g_systick_ms = 0U;`);
     for (const t of taskNodes) {
       cLines.push(`volatile bool g_${sanitizeCIdent(t.label)}_due = false;`);
+    }
+    for (const reg of periodicRegions) {
+      cLines.push(`volatile bool g_${sanitizeCIdent(reg.label)}_due = false;`);
     }
     cLines.push(``);
   }
@@ -2396,7 +3632,7 @@ function generateProjectCode(projectName, graph) {
   if (i2cNodes.length > 0) cLines.push(`    SYSCFG_DL_I2C_init();`);
   if (spiNodes.length > 0) cLines.push(`    SYSCFG_DL_SPI_init();`);
   if (mcanNodes.length > 0) cLines.push(`    SYSCFG_DL_MCAN_init();`);
-  if (systickNodes.length > 0) cLines.push(`    SYSCFG_DL_SYSTICK_init();`);
+  if (systickNodes.length > 0 || periodicRegions.length > 0) cLines.push(`    SYSCFG_DL_SYSTICK_init();`);
   cLines.push(`}`, ``);
   cLines.push(`void SYSCFG_DL_SYSCTL_init(void) {`);
   cLines.push(`    DL_SYSCTL_setBORThreshold(DL_SYSCTL_BOR_THRESHOLD_LEVEL_0);`);
@@ -2460,6 +3696,17 @@ function generateProjectCode(projectName, graph) {
       } else if (node.type === "pin_i2c") {
         cLines.push(`    DL_GPIO_initPeripheralInputFunctionFeatures(${id}_IOMUX, ${id}_IOMUX_FUNC, DL_GPIO_INVERSION_DISABLE, DL_GPIO_RESISTOR_PULL_UP, DL_GPIO_HYSTERESIS_DISABLE, DL_GPIO_WAKEUP_DISABLE);`);
         cLines.push(`    DL_GPIO_enableHiZ(${id}_IOMUX);`);
+      } else if (node.type === "pin_spi") {
+        const sig = String(node.signal || node.params.signal || "").toUpperCase();
+        const spiSrc = getConnectedSources(graph, node.id, "in")[0];
+        const isPeripheral = spiSrc?.params.mode === "PERIPHERAL";
+        const isInputPin = isPeripheral ? !sig.includes("POCI") : sig.includes("POCI");
+        if (isInputPin) {
+          cLines.push(`    DL_GPIO_initPeripheralInputFunctionFeatures(${id}_IOMUX, ${id}_IOMUX_FUNC, DL_GPIO_INVERSION_DISABLE, DL_GPIO_RESISTOR_NONE, DL_GPIO_HYSTERESIS_DISABLE, DL_GPIO_WAKEUP_DISABLE);`);
+        } else {
+          cLines.push(`    DL_GPIO_initPeripheralOutputFunction(${id}_IOMUX, ${id}_IOMUX_FUNC);`);
+          cLines.push(`    DL_GPIO_enableOutput(${id}_PORT, ${id}_PIN);`);
+        }
       } else {
         cLines.push(`    DL_GPIO_initPeripheralInputFunctionFeatures(${id}_IOMUX, ${id}_IOMUX_FUNC, DL_GPIO_INVERSION_DISABLE, DL_GPIO_RESISTOR_NONE, DL_GPIO_HYSTERESIS_DISABLE, DL_GPIO_WAKEUP_DISABLE);`);
       }
@@ -2540,6 +3787,10 @@ function generateProjectCode(projectName, graph) {
       const vrefConnected = getConnectedSources(graph, node.id, "vref").length > 0;
       const vrefSrc = String(node.params.vrefSource || "VREF_INTERNAL");
       const vrefSel = vrefSrc === "VREF_EXT" ? "DL_ADC12_REFERENCE_VOLTAGE_EXTREF" : vrefConnected || vrefSrc === "VREF_INTERNAL" ? "DL_ADC12_REFERENCE_VOLTAGE_INTREF" : "DL_ADC12_REFERENCE_VOLTAGE_VDDA";
+      const socSources = getConnectedSources(graph, node.id, "soc");
+      const isHwTriggered = socSources.some((s) => s.type === "timer_g");
+      const trigSrcEnum = isHwTriggered ? "DL_ADC12_TRIG_SRC_EVENT" : "DL_ADC12_TRIG_SRC_SOFTWARE";
+      const repeatModeEnum = isHwTriggered ? "DL_ADC12_REPEAT_MODE_ENABLED" : "DL_ADC12_REPEAT_MODE_ENABLED";
       const avg = Number(node.params.averaging || 1);
       const avgEnum = avg > 1 ? "DL_ADC12_AVERAGING_MODE_ENABLED" : "DL_ADC12_AVERAGING_MODE_DISABLED";
       cLines.push(`    static const DL_ADC12_ClockConfig clk_${id} = {`);
@@ -2551,8 +3802,10 @@ function generateProjectCode(projectName, graph) {
       cLines.push(`    DL_ADC12_enablePower(${id}_INST);`);
       cLines.push(`    delay_cycles(POWER_STARTUP_DELAY);`);
       cLines.push(`    DL_ADC12_setClockConfig(${id}_INST, (DL_ADC12_ClockConfig *) &clk_${id});`);
-      cLines.push(`    DL_ADC12_initSingleSampleMode(${id}_INST, DL_ADC12_REPEAT_MODE_ENABLED, DL_ADC12_SAMPLING_SOURCE_AUTO, DL_ADC12_TRIG_SRC_SOFTWARE, DL_ADC12_SAMP_CONV_RES_12_BIT, DL_ADC12_SAMP_CONV_DATA_FORMAT_UNSIGNED);`);
-      cLines.push(`    DL_ADC12_setResolution(${id}_INST, ${resEnum});`);
+      cLines.push(`    DL_ADC12_initSingleSampleMode(${id}_INST, ${repeatModeEnum}, DL_ADC12_SAMPLING_SOURCE_AUTO, ${trigSrcEnum}, ${resEnum}, DL_ADC12_SAMP_CONV_DATA_FORMAT_UNSIGNED);`);
+      if (isHwTriggered) {
+        cLines.push(`    DL_ADC12_setSubscriberChanID(${id}_INST, 1U);`);
+      }
       if (avg > 1) {
         cLines.push(`    DL_ADC12_configHwAverage(${id}_INST, DL_ADC12_HW_AVG_NUM_ACC_${avg}, DL_ADC12_HW_AVG_DEN_DIV_BY_${avg});`);
       }
@@ -2644,9 +3897,16 @@ function generateProjectCode(projectName, graph) {
       cLines.push(`    delay_cycles(POWER_STARTUP_DELAY);`);
       cLines.push(`    DL_TimerG_setClockConfig(${id}_INST, (DL_TimerG_ClockConfig *) &clk_${id});`);
       cLines.push(`    DL_TimerG_initTimerMode(${id}_INST, (DL_TimerG_TimerConfig *) &cfg_${id});`);
+      const tcTargets = getConnectedTargets(graph, node.id, "tc");
+      if (tcTargets.some((t) => t.type === "adc12" || t.type === "dma")) {
+        cLines.push(`    DL_TimerG_setPublisherChanID(${id}_INST, DL_TIMER_PUBLISHER_INDEX_0, 1U);`);
+        cLines.push(`    DL_TimerG_enableEvent(${id}_INST, DL_TIMER_EVENT_ROUTE_1, DL_TIMER_EVENT_ZERO_EVENT);`);
+      }
+      cLines.push(`    DL_TimerG_clearInterruptStatus(${id}_INST, DL_TIMERG_INTERRUPT_ZERO_EVENT);`);
       cLines.push(`    DL_TimerG_enableInterrupt(${id}_INST, DL_TIMERG_INTERRUPT_ZERO_EVENT);`);
       cLines.push(`    NVIC_EnableIRQ(${id}_INST_INT_IRQN);`);
       cLines.push(`    DL_TimerG_enableClock(${id}_INST);`);
+      cLines.push(`    DL_TimerG_startCounter(${id}_INST);`);
     }
     for (const node of pwmNodes) {
       const id = sanitizeCIdent(node.label).toUpperCase();
@@ -2689,6 +3949,7 @@ function generateProjectCode(projectName, graph) {
         cLines.push(`    NVIC_EnableIRQ(${inst}_INT_IRQn);`);
       }
       cLines.push(`    ${api}_enableClock(${id}_INST);`);
+      cLines.push(`    ${api}_startCounter(${id}_INST);`);
     }
     cLines.push(`}`, ``);
   }
@@ -2711,8 +3972,25 @@ function generateProjectCode(projectName, graph) {
         const p = Math.max(1, Number(t.params.periodMs ?? 10));
         cLines.push(`    if ((g_systick_ms % ${p}U) == 0U) { g_${tid}_due = true; }`);
       }
+      for (const reg of periodicRegions) {
+        const rid = sanitizeCIdent(reg.label);
+        const p = Math.max(1, Number(reg.params.periodMs ?? 1e3));
+        cLines.push(`    if ((g_systick_ms % ${p}U) == 0U) { g_${rid}_due = true; }`);
+      }
       cLines.push(`}`, ``);
     }
+  } else if (periodicRegions.length > 0) {
+    cLines.push(`void SYSCFG_DL_SYSTICK_init(void) {`);
+    cLines.push(`    DL_SYSTICK_config(SYSTICK_AUTO_PERIOD_CYCLES);`);
+    cLines.push(`}`, ``);
+    cLines.push(`void SysTick_Handler(void) {`);
+    cLines.push(`    g_systick_ms++;`);
+    for (const reg of periodicRegions) {
+      const rid = sanitizeCIdent(reg.label);
+      const p = Math.max(1, Number(reg.params.periodMs ?? 1e3));
+      cLines.push(`    if ((g_systick_ms % ${p}U) == 0U) { g_${rid}_due = true; }`);
+    }
+    cLines.push(`}`, ``);
   }
   if (dmaNodes.length > 0) {
     cLines.push(`void SYSCFG_DL_DMA_init(void) {`);
@@ -3016,6 +4294,63 @@ function generateProjectCode(projectName, graph) {
       ...dataTargets.filter((n) => n.type === "compare"),
       ...connectedFilters.flatMap((f) => getConnectedTargets(graph, f.id, "out").filter((n) => n.type === "compare"))
     ];
+    const emitCompareBlock = (cmp, varExpr) => {
+      const op = String(cmp.params.operator || ">");
+      const thresh = Number(cmp.params.threshold ?? 2048);
+      const connectedIsrs = getConnectedTargets(graph, cmp.id, "isr").filter((n) => n.type === "isr_event");
+      const cmpOutPins = getConnectedTargets(graph, cmp.id, "out").filter((n) => n.type === "pin_digital_out");
+      const cmpOutRegs = getConnectedTargets(graph, cmp.id, "out").filter((n) => n.type === "stat_reg");
+      cLines.push(`            if (${varExpr} ${op} ${thresh}) {`);
+      for (const p of cmpOutPins) {
+        const pid = sanitizeCIdent(p.label).toUpperCase();
+        cLines.push(`                DL_GPIO_setPins(${pid}_PORT, ${pid}_PIN);`);
+      }
+      for (const r of cmpOutRegs) {
+        cLines.push(`                g_${sanitizeCIdent(r.label)} = 1U;`);
+      }
+      if (connectedIsrs.length > 0) {
+        for (const isr of connectedIsrs) {
+          const code = String(isr.params.handlerCode || "").trim();
+          cLines.push(`                /* ${isr.label} */`);
+          if (code) cLines.push(`                ${code}`);
+        }
+      } else if (cmpOutPins.length === 0 && cmpOutRegs.length === 0 && uartNodes.length > 0) {
+        const uId = sanitizeCIdent(uartNodes[0].label).toUpperCase();
+        cLines.push(`                DL_UART_Main_transmitData(${uId}_INST, (uint8_t)(${varExpr} >> 4));`);
+      } else if (cmpOutPins.length === 0 && cmpOutRegs.length === 0) {
+        cLines.push(`                __NOP();`);
+      }
+      cLines.push(`            }`);
+      if (cmpOutPins.length > 0 || cmpOutRegs.length > 0) {
+        cLines.push(`            else {`);
+        for (const p of cmpOutPins) {
+          const pid = sanitizeCIdent(p.label).toUpperCase();
+          cLines.push(`                DL_GPIO_clearPins(${pid}_PORT, ${pid}_PIN);`);
+        }
+        for (const r of cmpOutRegs) {
+          cLines.push(`                g_${sanitizeCIdent(r.label)} = 0U;`);
+        }
+        cLines.push(`            }`);
+      }
+    };
+    const emitDataSinks = (targets, varExpr) => {
+      for (const tgt of targets) {
+        if (tgt.type === "dac12") {
+          const dId = sanitizeCIdent(tgt.label).toUpperCase();
+          cLines.push(`            DL_DAC12_output12(${dId}_INST, (uint32_t)(${varExpr} & 0x0FFF));`);
+        } else if (tgt.type === "stat_reg") {
+          cLines.push(`            g_${sanitizeCIdent(tgt.label)} = (uint32_t)${varExpr};`);
+        } else if (tgt.type === "uart") {
+          const uId = sanitizeCIdent(tgt.label).toUpperCase();
+          cLines.push(`            DL_UART_Main_transmitData(${uId}_INST, (uint8_t)(${varExpr} >> 4));`);
+        } else if (tgt.type === "pwm_timer" && !taskNodes.some((t) => String(t.params.taskCode || "").includes(sanitizeCIdent(tgt.label).toUpperCase()))) {
+          const pId = sanitizeCIdent(tgt.label).toUpperCase();
+          const pApi = String(tgt.params.instance || "TIMA0").toUpperCase().startsWith("TIMG") ? "DL_TimerG" : "DL_TimerA";
+          const ccEnum = tgt.params.ccChannel === "CC1" ? "DL_TIMER_CC_1_INDEX" : "DL_TIMER_CC_0_INDEX";
+          cLines.push(`            DL_Timer${pApi.endsWith("G") ? "G" : "A"}_setCaptureCompareValue(${pId}_INST, ((uint32_t)${varExpr} * ${pId}_PERIOD_COUNTS) / 4095U, ${ccEnum});`);
+        }
+      }
+    };
     cLines.push(`void ${inst}_IRQHandler(void) {`);
     cLines.push(`    switch (DL_ADC12_getPendingInterrupt(${adcId}_INST)) {`);
     cLines.push(`        case DL_ADC12_IIDX_MEM0_RESULT_LOADED: {`);
@@ -3023,38 +4358,19 @@ function generateProjectCode(projectName, graph) {
     if (connectedFilters.length > 0) {
       const f = connectedFilters[0];
       const fId = sanitizeCIdent(f.label);
+      const fltTargets = getConnectedTargets(graph, f.id, "out");
       cLines.push(`            int32_t filtered = ${fId}_apply(&g_${fId}, (int32_t)raw_val);`);
+      emitDataSinks(fltTargets, "filtered");
       if (connectedCompares.length > 0) {
-        const cmp = connectedCompares[0];
-        const op = String(cmp.params.operator || ">");
-        const thresh = Number(cmp.params.threshold ?? 2048);
-        const connectedIsrs = getConnectedTargets(graph, cmp.id, "isr").filter((n) => n.type === "isr_event");
-        cLines.push(`            if (filtered ${op} ${thresh}) {`);
-        if (connectedIsrs.length > 0) {
-          for (const isr of connectedIsrs) {
-            const code = String(isr.params.handlerCode || "").trim();
-            cLines.push(`                /* ${isr.label} */`);
-            if (code) cLines.push(`                ${code}`);
-          }
-        } else if (uartNodes.length > 0) {
-          const uId = sanitizeCIdent(uartNodes[0].label).toUpperCase();
-          cLines.push(`                DL_UART_Main_transmitData(${uId}_INST, (uint8_t)(filtered >> 4));`);
-        } else {
-          cLines.push(`                __NOP();`);
-        }
-        cLines.push(`            }`);
-      } else {
-        cLines.push(`            (void)filtered;`);
+        emitCompareBlock(connectedCompares[0], "filtered");
       }
     } else if (connectedCompares.length > 0) {
-      const cmp = connectedCompares[0];
-      const op = String(cmp.params.operator || ">");
-      const thresh = Number(cmp.params.threshold ?? 2048);
-      cLines.push(`            if (raw_val ${op} ${thresh}) {`);
-      cLines.push(`                __NOP();`);
-      cLines.push(`            }`);
+      emitCompareBlock(connectedCompares[0], "raw_val");
     } else {
-      cLines.push(`            (void)raw_val;`);
+      emitDataSinks(dataTargets, "raw_val");
+      if (dataTargets.every((t) => !["dac12", "stat_reg", "uart", "pwm_timer"].includes(t.type))) {
+        cLines.push(`            (void)raw_val;`);
+      }
     }
     const eocIsrs = getConnectedTargets(graph, adc.id, "eoc").filter((n) => n.type === "isr_event");
     for (const isr of eocIsrs) {
@@ -3218,18 +4534,419 @@ function generateProjectCode(projectName, graph) {
     cLines.push(`    ${String(isr.params.handlerCode || "__NOP();").trim()}`);
     cLines.push(`}`, ``);
   }
+  const buildBoolExpr = (node, visited = /* @__PURE__ */ new Set()) => {
+    if (visited.has(node.id)) return null;
+    visited.add(node.id);
+    if (node.type === "pin_digital_in") {
+      const pid = sanitizeCIdent(node.label).toUpperCase();
+      return `(DL_GPIO_readPins(${pid}_PORT, ${pid}_PIN) != 0U)`;
+    }
+    if (node.type === "ctrl_reg") {
+      return `(g_${sanitizeCIdent(node.label)} != 0U)`;
+    }
+    if (node.type === "comp") {
+      const cid = sanitizeCIdent(node.label).toUpperCase();
+      return `DL_COMP_getComparatorOutput(${cid}_INST)`;
+    }
+    if (node.type === "logic_not") {
+      const src = getConnectedSources(graph, node.id, "in")[0];
+      const inner = src ? buildBoolExpr(src, visited) : null;
+      return inner ? `${sanitizeCIdent(node.label)}_eval(${inner})` : null;
+    }
+    if (node.type === "logic_and" || node.type === "logic_or") {
+      const aSrc = getConnectedSources(graph, node.id, "a")[0];
+      const bSrc = getConnectedSources(graph, node.id, "b")[0];
+      const aExpr = aSrc ? buildBoolExpr(aSrc, new Set(visited)) : "false";
+      const bExpr = bSrc ? buildBoolExpr(bSrc, new Set(visited)) : "false";
+      return `${sanitizeCIdent(node.label)}_eval(${aExpr || "false"}, ${bExpr || "false"})`;
+    }
+    return null;
+  };
+  const userCodeCorpus = [
+    ...customCNodes.map((n) => String(n.params.code || "")),
+    ...isrNodes.map((n) => String(n.params.handlerCode || "")),
+    ...taskNodes.map((n) => String(n.params.taskCode || ""))
+  ].join("\n");
+  const wireLoopLines = [];
+  for (const outPin of pinNodes.filter((n) => n.type === "pin_digital_out")) {
+    const pid = sanitizeCIdent(outPin.label).toUpperCase();
+    if (userCodeCorpus.includes(`${pid}_PIN`)) continue;
+    const src = getConnectedSources(graph, outPin.id, "in")[0];
+    if (!src) continue;
+    const expr = buildBoolExpr(src);
+    if (expr) {
+      wireLoopLines.push(`        /* Wire: ${src.label} -> ${outPin.label} */`);
+      wireLoopLines.push(`        if (${expr}) { DL_GPIO_setPins(${pid}_PORT, ${pid}_PIN); } else { DL_GPIO_clearPins(${pid}_PORT, ${pid}_PIN); }`);
+    }
+  }
+  for (const sreg of statRegNodes) {
+    const sid = sanitizeCIdent(sreg.label);
+    if (userCodeCorpus.includes(`g_${sid}`)) continue;
+    const src = getConnectedSources(graph, sreg.id, "in")[0];
+    if (!src) continue;
+    const expr = buildBoolExpr(src);
+    if (expr) {
+      wireLoopLines.push(`        /* Wire: ${src.label} -> ${sreg.label} */`);
+      wireLoopLines.push(`        g_${sid} = (${expr}) ? 1U : 0U;`);
+    }
+  }
+  const subLoopRegions = execRegions.filter((r) => String(r.params.regionKind || "main_loop") === "sub_loop");
+  const execRegionById = new Map(execRegions.map((r) => [r.id, r]));
+  const callNodes = graph.nodes.filter((n) => n.type === "call_region");
+  const customCFuncDecls = [];
+  const customCOutputExprs = /* @__PURE__ */ new Map();
+  for (const custom of customCNodes) {
+    const fnId = sanitizeCFuncName(custom.label);
+    const { inputs, outputs } = parseCustomCPorts(custom.params);
+    const sig = buildCustomCFunctionSignature(custom.label, inputs, outputs);
+    const body = String(custom.params.code || "").replace(/\r\n/g, "\n");
+    customCFuncDecls.push(`/* Function Block: ${custom.label} */`);
+    customCFuncDecls.push(`${sig} {`);
+    for (const inp of inputs) {
+      if (!new RegExp(`\\b${inp.name}\\b`).test(body)) {
+        customCFuncDecls.push(`    (void)${inp.name};`);
+      }
+    }
+    for (const out of outputs) {
+      if (!new RegExp(`\\b${out.name}\\b`).test(body)) {
+        customCFuncDecls.push(`    (void)${out.name};`);
+      }
+    }
+    for (const line of body.split("\n")) {
+      customCFuncDecls.push(`    ${line}`);
+    }
+    customCFuncDecls.push(`}`);
+    customCFuncDecls.push(``);
+    for (const out of outputs) {
+      customCOutputExprs.set(`${custom.id}:${out.id}`, `${fnId}_${sanitizeCFuncName(out.name)}`);
+    }
+  }
+  const emitCustomCCall = (custom, indent, outLines) => {
+    const fnId = sanitizeCFuncName(custom.label);
+    const { inputs, outputs } = parseCustomCPorts(custom.params);
+    const body = String(custom.params.code || "").replace(/\r\n/g, "\n");
+    const innerIndent = `${indent}    `;
+    const { canvasTypes } = extractAvailableInterfaceTypes(graph, custom);
+    const findDefaultCanvasExpr = (customType) => {
+      if (!customType) return void 0;
+      const norm = customType.replace(/\s+/g, "");
+      return canvasTypes.find((t) => (t.customType || "").replace(/\s+/g, "") === norm)?.defaultExpr;
+    };
+    outLines.push(`${indent}/* Function Block Call: ${custom.label} */`);
+    outLines.push(`${indent}{`);
+    const callArgs = [];
+    for (const inp of inputs) {
+      const inVar = `${fnId}_in_${sanitizeCFuncName(inp.name)}`;
+      const srcEdge = graph.edges.find((e) => e.targetNodeId === custom.id && e.targetPortId === inp.id);
+      const srcNode = srcEdge ? graph.nodes.find((n) => n.id === srcEdge.sourceNodeId) : void 0;
+      const inpInfo = resolveCustomPortCType(inp);
+      const prevCustomExpr = srcNode && srcEdge ? customCOutputExprs.get(`${srcNode.id}:${srcEdge.sourcePortId}`) : void 0;
+      if (inpInfo.isString) {
+        if (inp.arrayLen && inp.arrayLen > 1) {
+          outLines.push(`${innerIndent}char ${inVar}[${inpInfo.bufLen}] = {0};`);
+        } else {
+          const initExpr = prevCustomExpr || '""';
+          outLines.push(`${innerIndent}const char *${inVar} = ${initExpr};`);
+        }
+        callArgs.push(inVar);
+      } else if (inpInfo.isVoidPtr) {
+        if (inp.arrayLen && inp.arrayLen > 1) {
+          outLines.push(`${innerIndent}const void *${inVar}[${inpInfo.bufLen}] = {0};`);
+        } else {
+          const initExpr = prevCustomExpr || "NULL";
+          outLines.push(`${innerIndent}const void *${inVar} = ${initExpr};`);
+        }
+        callArgs.push(inVar);
+      } else if (inpInfo.isCustom) {
+        if (inp.arrayLen && inp.arrayLen > 1) {
+          outLines.push(`${innerIndent}${inpInfo.baseType} ${inVar}[${inpInfo.bufLen}] = {0};`);
+          callArgs.push(inVar);
+        } else if (inpInfo.isPointer) {
+          const initExpr = prevCustomExpr || findDefaultCanvasExpr(inp.customType) || "NULL";
+          outLines.push(`${innerIndent}${inpInfo.baseType} ${inVar} = ${initExpr};`);
+          callArgs.push(inVar);
+        } else {
+          const initExpr = prevCustomExpr ? `&${prevCustomExpr}` : findDefaultCanvasExpr(inp.customType) || "NULL";
+          outLines.push(`${innerIndent}const ${inpInfo.baseType} *${inVar} = ${initExpr};`);
+          callArgs.push(inVar);
+        }
+      } else if (inp.arrayLen && inp.arrayLen > 1) {
+        outLines.push(`${innerIndent}${inpInfo.baseType} ${inVar}[${inpInfo.bufLen}] = {0};`);
+        callArgs.push(inVar);
+      } else {
+        let initExpr = getTypeDefaultInit(inp.type, inp.arrayLen, inp.customType);
+        if (srcNode && srcEdge) {
+          if (prevCustomExpr) {
+            initExpr = `(${inpInfo.baseType})(${prevCustomExpr})`;
+          } else if (srcNode.type === "ctrl_reg" || srcNode.type === "stat_reg") {
+            initExpr = `(${inpInfo.baseType})g_${sanitizeCIdent(srcNode.label)}`;
+          } else if (srcNode.type === "pin_digital_in") {
+            const pid = sanitizeCIdent(srcNode.label).toUpperCase();
+            initExpr = `(${inpInfo.baseType})(DL_GPIO_readPins(${pid}_PORT, ${pid}_PIN) != 0U)`;
+          } else if (srcNode.type === "adc12") {
+            initExpr = `(${inpInfo.baseType})g_${sanitizeCIdent(srcNode.label)}_raw`;
+          } else if (srcNode.type === "filter_lp") {
+            const fid = sanitizeCIdent(srcNode.label);
+            const topo = String(srcNode.params.topology || "BIQUAD_IIR");
+            const expr = topo === "MOVING_AVG" ? `(g_${fid}.sum >> 3)` : topo === "BIQUAD_IIR" ? `g_${fid}.z1` : `g_${fid}.state`;
+            initExpr = `(${inpInfo.baseType})(${expr})`;
+          } else {
+            const bExpr = buildBoolExpr(srcNode);
+            if (bExpr) initExpr = `(${inpInfo.baseType})(${bExpr})`;
+          }
+        }
+        outLines.push(`${innerIndent}${inpInfo.baseType} ${inVar} = ${initExpr};`);
+        callArgs.push(inVar);
+      }
+    }
+    for (const out of outputs) {
+      const outVar = `${fnId}_${sanitizeCFuncName(out.name)}`;
+      const outInfo = resolveCustomPortCType(out);
+      if (outInfo.isString) {
+        outLines.push(`${innerIndent}char ${outVar}[${outInfo.bufLen}] = {0};`);
+        callArgs.push(outVar);
+      } else if (outInfo.isVoidPtr) {
+        if (out.arrayLen && out.arrayLen > 1) {
+          outLines.push(`${innerIndent}void *${outVar}[${outInfo.bufLen}] = {0};`);
+          callArgs.push(outVar);
+        } else {
+          outLines.push(`${innerIndent}void *${outVar} = NULL;`);
+          callArgs.push(`&${outVar}`);
+        }
+      } else if (outInfo.isCustom) {
+        if (out.arrayLen && out.arrayLen > 1) {
+          outLines.push(`${innerIndent}${outInfo.baseType} ${outVar}[${outInfo.bufLen}] = {0};`);
+          callArgs.push(outVar);
+        } else if (outInfo.isPointer) {
+          outLines.push(`${innerIndent}${outInfo.baseType} ${outVar} = NULL;`);
+          callArgs.push(`&${outVar}`);
+        } else {
+          outLines.push(`${innerIndent}${outInfo.baseType} ${outVar} = {0};`);
+          callArgs.push(`&${outVar}`);
+        }
+      } else if (out.arrayLen && out.arrayLen > 1) {
+        outLines.push(`${innerIndent}${outInfo.baseType} ${outVar}[${outInfo.bufLen}] = {0};`);
+        callArgs.push(outVar);
+      } else {
+        outLines.push(`${innerIndent}${outInfo.baseType} ${outVar} = ${getTypeDefaultInit(out.type, out.arrayLen, out.customType)};`);
+        callArgs.push(`&${outVar}`);
+      }
+    }
+    outLines.push(`${innerIndent}${fnId}_fn(${callArgs.join(", ")});`);
+    for (const out of outputs) {
+      const outVar = `${fnId}_${sanitizeCFuncName(out.name)}`;
+      const outInfo = resolveCustomPortCType(out);
+      const isArray = Boolean(out.arrayLen && out.arrayLen > 1);
+      const dstEdges = graph.edges.filter((e) => e.sourceNodeId === custom.id && e.sourcePortId === out.id);
+      let propagated = false;
+      for (const de of dstEdges) {
+        const dst = graph.nodes.find((n) => n.id === de.targetNodeId);
+        if (!dst) continue;
+        if (dst.type === "uart" && de.targetPortId === "data") {
+          const uId = sanitizeCIdent(dst.label).toUpperCase();
+          if (body.includes(`${uId}_INST`) && body.includes("DL_UART_")) continue;
+          if (outInfo.isString) {
+            outLines.push(`${innerIndent}/* Wire sink: ${custom.label}.${out.name} -> ${dst.label}.data (string) */`);
+            outLines.push(
+              `${innerIndent}for (uint32_t _i = 0U; _i < ${outInfo.bufLen}U && ${outVar}[_i] != '\\0'; _i++) { DL_UART_Main_transmitDataBlocking(${uId}_INST, (uint8_t)${outVar}[_i]); }`
+            );
+            propagated = true;
+          } else if (!outInfo.isVoidPtr && !outInfo.isCustom && isArray) {
+            outLines.push(`${innerIndent}/* Wire sink: ${custom.label}.${out.name} -> ${dst.label}.data (array) */`);
+            outLines.push(
+              `${innerIndent}for (uint32_t _i = 0U; _i < ${outInfo.bufLen}U; _i++) { DL_UART_Main_transmitDataBlocking(${uId}_INST, (uint8_t)${outVar}[_i]); }`
+            );
+            propagated = true;
+          } else if (!outInfo.isVoidPtr && !outInfo.isCustom) {
+            outLines.push(`${innerIndent}/* Wire sink: ${custom.label}.${out.name} -> ${dst.label}.data */`);
+            const castExpr = out.type === "uint8_t" || out.type === "char" ? `(uint8_t)${outVar}` : `(uint8_t)((uint32_t)${outVar} & 0xFFU)`;
+            outLines.push(`${innerIndent}DL_UART_Main_transmitDataBlocking(${uId}_INST, ${castExpr});`);
+            propagated = true;
+          }
+        } else if (dst.type === "dac12" && de.targetPortId === "data" && !outInfo.isString && !outInfo.isVoidPtr && !outInfo.isCustom && !isArray) {
+          const dId = sanitizeCIdent(dst.label).toUpperCase();
+          if (body.includes(`${dId}_INST`) && body.includes("DL_DAC12_")) continue;
+          outLines.push(`${innerIndent}/* Wire sink: ${custom.label}.${out.name} -> ${dst.label}.data */`);
+          outLines.push(`${innerIndent}DL_DAC12_output12(${dId}_INST, (uint32_t)(${outVar} & 0x0FFFU));`);
+          propagated = true;
+        } else if (dst.type === "pwm_timer" && de.targetPortId === "en" && !outInfo.isString && !outInfo.isVoidPtr && !outInfo.isCustom && !isArray) {
+          const pId = sanitizeCIdent(dst.label).toUpperCase();
+          if (body.includes(`${pId}_INST`) && body.includes("setCaptureCompareValue")) continue;
+          const pApi = String(dst.params.instance || "TIMA0").toUpperCase().startsWith("TIMG") ? "DL_TimerG" : "DL_TimerA";
+          const ccEnum = dst.params.ccChannel === "CC1" ? "DL_TIMER_CC_1_INDEX" : "DL_TIMER_CC_0_INDEX";
+          outLines.push(`${innerIndent}/* Wire sink: ${custom.label}.${out.name} -> ${dst.label}.en (duty 0..100%) */`);
+          outLines.push(
+            `${innerIndent}{ uint32_t _duty = (uint32_t)(${outVar}); if (_duty > 100U) { _duty = 100U; } ${pApi}_setCaptureCompareValue(${pId}_INST, (${pId}_PERIOD_COUNTS * _duty) / 100U, ${ccEnum}); }`
+          );
+          propagated = true;
+        } else if (dst.type === "stat_reg" && !outInfo.isString && !outInfo.isVoidPtr && !outInfo.isCustom && !isArray) {
+          const sid = sanitizeCIdent(dst.label);
+          if (!body.includes(`g_${sid}`)) {
+            outLines.push(`${innerIndent}g_${sid} = (uint32_t)(${outVar});`);
+            propagated = true;
+          }
+        } else if (dst.type === "pin_digital_out" && !outInfo.isString && !outInfo.isVoidPtr && !outInfo.isCustom && !isArray) {
+          const pid = sanitizeCIdent(dst.label).toUpperCase();
+          if (!body.includes(`${pid}_PIN`)) {
+            outLines.push(`${innerIndent}/* Wire sink: ${custom.label}.${out.name} -> ${dst.label}.in */`);
+            outLines.push(
+              `${innerIndent}if (${outVar}) { DL_GPIO_setPins(${pid}_PORT, ${pid}_PIN); } else { DL_GPIO_clearPins(${pid}_PORT, ${pid}_PIN); }`
+            );
+            propagated = true;
+          }
+        }
+      }
+      if (!propagated) {
+        outLines.push(`${innerIndent}(void)${outVar};`);
+      }
+    }
+    outLines.push(`${indent}}`);
+  };
+  const emitRegionCall = (callNode, indent, outLines) => {
+    const targetId = String(callNode.params.targetRegion || "").trim();
+    const target = execRegionById.get(targetId);
+    if (!target || String(target.params.regionKind || "main_loop") !== "sub_loop") {
+      outLines.push(`${indent}/* ${callNode.label}: invalid or missing target Sub-Loop */`);
+      return;
+    }
+    const targetFn = sanitizeCIdent(target.label);
+    outLines.push(`${indent}/* Call Sub-Loop: ${callNode.label} -> ${target.label} */`);
+    outLines.push(`${indent}${targetFn}_run();`);
+  };
+  const regionItems = /* @__PURE__ */ new Map();
+  for (const node of [...customCNodes, ...callNodes]) {
+    const region = getNodeExecutionRegion(graph, node) ?? null;
+    const key = region ? region.id : "__global__";
+    let entry = regionItems.get(key);
+    if (!entry) {
+      entry = { region, nodes: [] };
+      regionItems.set(key, entry);
+    }
+    entry.nodes.push(node);
+  }
+  for (const entry of regionItems.values()) {
+    entry.nodes.sort((a2, b) => a2.y !== b.y ? a2.y - b.y : a2.x - b.x);
+  }
+  const subLoopFuncDecls = [];
+  if (subLoopRegions.length > 0) {
+    subLoopFuncDecls.push(`/* Callable Sub-Loop forward declarations */`);
+    for (const reg of subLoopRegions) {
+      subLoopFuncDecls.push(`static void ${sanitizeCIdent(reg.label)}_run(void);`);
+    }
+    subLoopFuncDecls.push(``);
+  }
+  for (const reg of subLoopRegions) {
+    const rid = sanitizeCIdent(reg.label);
+    const mode = String(reg.params.loopMode || "count");
+    const items = regionItems.get(reg.id)?.nodes ?? [];
+    const bodyIndent = "        ";
+    const bodyLines = [];
+    for (const item of items) {
+      if (item.type === "custom_c") emitCustomCCall(item, bodyIndent, bodyLines);
+      else if (item.type === "call_region") emitRegionCall(item, bodyIndent, bodyLines);
+    }
+    if (bodyLines.length === 0) {
+      bodyLines.push(`${bodyIndent}__NOP();`);
+    }
+    subLoopFuncDecls.push(`/* Callable Sub-Loop Region: ${reg.label} (${mode}) */`);
+    subLoopFuncDecls.push(`static void ${rid}_run(void) {`);
+    if (mode === "while") {
+      const cond = String(reg.params.loopCond || "true").trim() || "true";
+      const maxIter = Math.max(0, Math.round(Number(reg.params.maxIterations ?? 1e3)));
+      if (maxIter > 0) {
+        subLoopFuncDecls.push(`    uint32_t _guard = 0U;`);
+        subLoopFuncDecls.push(`    while ((${cond}) && (_guard < ${maxIter}U)) {`);
+        subLoopFuncDecls.push(`        _guard++;`);
+      } else {
+        subLoopFuncDecls.push(`    while (${cond}) {`);
+      }
+      subLoopFuncDecls.push(...bodyLines);
+      subLoopFuncDecls.push(`    }`);
+    } else if (mode === "do_while") {
+      const cond = String(reg.params.loopCond || "false").trim() || "false";
+      const maxIter = Math.max(0, Math.round(Number(reg.params.maxIterations ?? 1e3)));
+      if (maxIter > 0) {
+        subLoopFuncDecls.push(`    uint32_t _guard = 0U;`);
+        subLoopFuncDecls.push(`    do {`);
+        subLoopFuncDecls.push(`        _guard++;`);
+        subLoopFuncDecls.push(...bodyLines);
+        subLoopFuncDecls.push(`    } while ((${cond}) && (_guard < ${maxIter}U));`);
+      } else {
+        subLoopFuncDecls.push(`    do {`);
+        subLoopFuncDecls.push(...bodyLines);
+        subLoopFuncDecls.push(`    } while (${cond});`);
+      }
+    } else {
+      const count = Math.max(1, Math.round(Number(reg.params.loopCount ?? 10)));
+      subLoopFuncDecls.push(`    for (uint32_t _iter = 0U; _iter < ${count}U; _iter++) {`);
+      subLoopFuncDecls.push(...bodyLines);
+      subLoopFuncDecls.push(`    }`);
+    }
+    subLoopFuncDecls.push(`}`);
+    subLoopFuncDecls.push(``);
+  }
+  const initRegionLines = [];
+  const mainLoopCallLines = [];
+  for (const { region, nodes } of regionItems.values()) {
+    if (region && String(region.params.regionKind || "main_loop") === "sub_loop") continue;
+    const kind = region ? String(region.params.regionKind || "main_loop") : "main_loop";
+    if (kind === "init" && region) {
+      initRegionLines.push(`    /* Execution Region: ${region.label} (Init \u2014 runs once) */`);
+      for (const item of nodes) {
+        if (item.type === "custom_c") emitCustomCCall(item, "    ", initRegionLines);
+        else if (item.type === "call_region") emitRegionCall(item, "    ", initRegionLines);
+      }
+    } else if (kind === "periodic" && region) {
+      const rid = sanitizeCIdent(region.label);
+      const periodMs = Math.max(1, Number(region.params.periodMs ?? 1e3));
+      mainLoopCallLines.push(`        /* Execution Region: ${region.label} (Periodic every ${periodMs} ms) */`);
+      mainLoopCallLines.push(`        if (g_${rid}_due) {`);
+      mainLoopCallLines.push(`            g_${rid}_due = false;`);
+      for (const item of nodes) {
+        if (item.type === "custom_c") emitCustomCCall(item, "            ", mainLoopCallLines);
+        else if (item.type === "call_region") emitRegionCall(item, "            ", mainLoopCallLines);
+      }
+      mainLoopCallLines.push(`        }`);
+    } else if (kind === "isr" && region) {
+      mainLoopCallLines.push(`        /* Execution Region: ${region.label} (ISR context \u2014 avoid blocking calls) */`);
+      for (const item of nodes) {
+        if (item.type === "custom_c") emitCustomCCall(item, "        ", mainLoopCallLines);
+        else if (item.type === "call_region") emitRegionCall(item, "        ", mainLoopCallLines);
+      }
+    } else {
+      if (region) {
+        mainLoopCallLines.push(`        /* Execution Region: ${region.label} (while 1) */`);
+      }
+      for (const item of nodes) {
+        if (item.type === "custom_c") emitCustomCCall(item, "        ", mainLoopCallLines);
+        else if (item.type === "call_region") emitRegionCall(item, "        ", mainLoopCallLines);
+      }
+    }
+  }
   const mainLines = [
     `#include "ti_msp_dl_config.h"`,
     ``,
+    ...customCFuncDecls,
+    ...subLoopFuncDecls,
     `int main(void) {`,
     `    SYSCFG_DL_init();`,
     ``
   ];
-  if (adcNodes.length > 0) {
-    const adcId = sanitizeCIdent(adcNodes[0].label).toUpperCase();
-    mainLines.push(`    DL_ADC12_startConversion(${adcId}_INST);`);
+  for (const adc of adcNodes) {
+    const isHwTrig = getConnectedSources(graph, adc.id, "soc").some((s) => s.type === "timer_g");
+    if (!isHwTrig) {
+      const adcId = sanitizeCIdent(adc.label).toUpperCase();
+      mainLines.push(`    DL_ADC12_startConversion(${adcId}_INST);`);
+    }
+  }
+  if (initRegionLines.length > 0) {
+    mainLines.push(``);
+    mainLines.push(...initRegionLines);
   }
   mainLines.push(``, `    while (1) {`);
+  for (const line of wireLoopLines) {
+    mainLines.push(line);
+  }
   for (const t of taskNodes) {
     const tid = sanitizeCIdent(t.label);
     mainLines.push(`        if (g_${tid}_due) {`);
@@ -3237,17 +4954,10 @@ function generateProjectCode(projectName, graph) {
     mainLines.push(`            ${tid}_run();`);
     mainLines.push(`        }`);
   }
-  for (const custom of customCNodes) {
-    mainLines.push(`        /* Custom Block: ${custom.label} */`);
-    mainLines.push(`        {`);
-    mainLines.push(`            uint32_t in = 0U;`);
-    for (const line of String(custom.params.code || "").split("\n")) {
-      mainLines.push(`            ${line}`);
-    }
-    mainLines.push(`            (void)in;`);
-    mainLines.push(`        }`);
+  for (const line of mainLoopCallLines) {
+    mainLines.push(line);
   }
-  if (taskNodes.length === 0 && customCNodes.length === 0) {
+  if (wireLoopLines.length === 0 && taskNodes.length === 0 && mainLoopCallLines.length === 0 && periodicRegions.length === 0) {
     mainLines.push(`        __WFI();`);
   }
   mainLines.push(`    }`, `}`);
@@ -3269,14 +4979,16 @@ function generateProjectCode(projectName, graph) {
     sysLines.push(`const GPIO = scripting.addModule("/ti/driverlib/GPIO", {}, false);`);
     pinNodes.forEach((p, idx) => {
       const pin = String(p.pin || p.params.pin || "PA0").toUpperCase();
+      const sig = String(p.signal || p.params.signal || "").toUpperCase();
       const dioNum = getPinMuxInfo(pin)?.dioNum ?? 0;
+      const isInputPin = p.type === "pin_analog_in" || p.type === "pin_digital_in" || p.type === "pin_uart_rx" || p.type === "pin_mcan_rx" || p.type === "pin_spi" && sig.includes("POCI");
       sysLines.push(`const GPIO${idx + 1} = GPIO.addInstance();`);
       sysLines.push(`GPIO${idx + 1}.$name = "${sanitizeCIdent(p.label)}";`);
       sysLines.push(`GPIO${idx + 1}.associatedPins.create(1);`);
       sysLines.push(`GPIO${idx + 1}.associatedPins[0].$name = "PIN_0";`);
       sysLines.push(`GPIO${idx + 1}.associatedPins[0].assignedPort = "PORTA";`);
       sysLines.push(`GPIO${idx + 1}.associatedPins[0].assignedPin = "${dioNum}";`);
-      sysLines.push(`GPIO${idx + 1}.associatedPins[0].direction = "${p.type.includes("in") ? "INPUT" : "OUTPUT"}";`);
+      sysLines.push(`GPIO${idx + 1}.associatedPins[0].direction = "${isInputPin ? "INPUT" : "OUTPUT"}";`);
       if (p.type === "pin_digital_in" && p.params.pull && p.params.pull !== "NONE") {
         sysLines.push(`GPIO${idx + 1}.associatedPins[0].internalResistor = "${p.params.pull}";`);
       }
@@ -3668,6 +5380,46 @@ function listMatchingSubdirs(parent, prefix) {
     return [];
   }
 }
+function findFileUnder(root, fileName, maxDepth = 4) {
+  if (!root || !fs3.existsSync(root)) return "";
+  const targetLower = fileName.toLowerCase();
+  const skipDirs = /* @__PURE__ */ new Set([
+    "node_modules",
+    ".git",
+    "doc",
+    "docs",
+    "examples",
+    "source",
+    "tirex4",
+    "eclipse",
+    "theia",
+    "install_info",
+    "install_logs",
+    "uninstallers"
+  ]);
+  const matches = [];
+  const walk = (dir, depth) => {
+    if (depth > maxDepth) return;
+    let entries;
+    try {
+      entries = fs3.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const fullPath = path3.join(dir, entry.name);
+      if (entry.isFile() && entry.name.toLowerCase() === targetLower) {
+        matches.push(fullPath);
+      } else if (entry.isDirectory() && depth < maxDepth) {
+        if (!skipDirs.has(entry.name.toLowerCase())) {
+          walk(fullPath, depth + 1);
+        }
+      }
+    }
+  };
+  walk(root, 0);
+  return matches.sort().reverse()[0] || "";
+}
 function detectToolchain() {
   const platform = os2.platform();
   const isWin = platform === "win32";
@@ -3677,43 +5429,102 @@ function detectToolchain() {
   const ccsCandidates = [];
   const sdkCandidates = [];
   const syscfgCandidates = [];
+  const openocdSubdirs = [];
   for (const root of tiRoots) {
     for (const d of listMatchingSubdirs(root, "ccs21")) ccsCandidates.push(d);
-    for (const d of listMatchingSubdirs(root, "ccs")) ccsCandidates.push(d);
+    for (const d of listMatchingSubdirs(root, "ccs")) {
+      if (!ccsCandidates.includes(d)) ccsCandidates.push(d);
+    }
     for (const d of listMatchingSubdirs(root, "mspm0_sdk")) sdkCandidates.push(d);
     for (const d of listMatchingSubdirs(root, "sysconfig")) {
       syscfgCandidates.push(path3.join(d, isWin ? "sysconfig_cli.bat" : "sysconfig_cli.sh"));
     }
+    if (fs3.existsSync(root)) {
+      try {
+        const dirs = fs3.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory() && d.name.toLowerCase().includes("openocd")).map((d) => path3.join(root, d.name)).sort().reverse();
+        openocdSubdirs.push(...dirs);
+      } catch {
+      }
+    }
   }
   const ccsPath = firstExisting(ccsCandidates);
-  const tiarmclangPath = findExecutableInPath([`tiarmclang${exe}`]) || firstExisting(
+  const tiarmclangCandidates = [];
+  for (const ccs of ccsCandidates) {
+    const compilerParents = [
+      path3.join(ccs, "ccs", "tools", "compiler"),
+      path3.join(ccs, "tools", "compiler")
+    ];
+    for (const parent of compilerParents) {
+      for (const d of listMatchingSubdirs(parent, "ti-cgt-armllvm")) {
+        tiarmclangCandidates.push(path3.join(d, "bin", `tiarmclang${exe}`));
+      }
+    }
+  }
+  const tiarmclangPath = firstExisting(tiarmclangCandidates);
+  const syscfgCliName = isWin ? "sysconfig_cli.bat" : "sysconfig_cli.sh";
+  const ccsSyscfgCandidates = [];
+  for (const ccs of ccsCandidates) {
+    for (const utilsDir of [path3.join(ccs, "ccs", "utils"), path3.join(ccs, "utils")]) {
+      for (const sd of listMatchingSubdirs(utilsDir, "sysconfig")) {
+        ccsSyscfgCandidates.push(path3.join(sd, syscfgCliName));
+      }
+    }
+  }
+  const sysconfigPath = firstExisting([...ccsSyscfgCandidates, ...syscfgCandidates]);
+  const sdkPath = firstExisting(sdkCandidates);
+  const jlinkCandidates = [];
+  if (isWin) {
+    for (const seggerRoot of ["C:\\Program Files\\SEGGER", "C:\\Program Files (x86)\\SEGGER"]) {
+      for (const d of listMatchingSubdirs(seggerRoot, "JLink")) {
+        jlinkCandidates.push(path3.join(d, "JLink.exe"));
+      }
+    }
+  } else {
+    for (const d of listMatchingSubdirs("/opt/SEGGER", "JLink")) {
+      jlinkCandidates.push(path3.join(d, "JLinkExe"));
+    }
+    jlinkCandidates.push("/usr/bin/JLinkExe", "/usr/local/bin/JLinkExe");
+  }
+  const jlinkPath = findExecutableInPath(isWin ? ["JLink.exe"] : ["JLinkExe"]) || firstExisting(jlinkCandidates);
+  const openocdExe = `openocd${exe}`;
+  const openocdCandidates = [];
+  for (const ccs of ccsCandidates) {
+    for (const sub of [
+      path3.join(ccs, "ccs", "tools"),
+      path3.join(ccs, "ccs", "ccs_base"),
+      path3.join(ccs, "ccs", "utils"),
+      path3.join(ccs, "tools"),
+      path3.join(ccs, "ccs_base")
+    ]) {
+      const hit = findFileUnder(sub, openocdExe, 4);
+      if (hit) openocdCandidates.push(hit);
+    }
+  }
+  for (const d of openocdSubdirs) {
+    openocdCandidates.push(path3.join(d, "bin", openocdExe));
+    openocdCandidates.push(path3.join(d, openocdExe));
+    const hit = findFileUnder(d, openocdExe, 3);
+    if (hit) openocdCandidates.push(hit);
+  }
+  let openocdPath = firstExisting(openocdCandidates);
+  if (!openocdPath) {
+    for (const root of tiRoots) {
+      const hit = findFileUnder(root, openocdExe, 4);
+      if (hit) {
+        openocdPath = hit;
+        break;
+      }
+    }
+  }
+  const dslitePath = firstExisting(
     ccsCandidates.flatMap((ccs) => [
-      path3.join(ccs, "ccs", "tools", "compiler", "ti-cgt-armllvm_4.0.1.LTS", "bin", `tiarmclang${exe}`),
-      path3.join(ccs, "ccs", "tools", "compiler", "ti-cgt-armllvm_4.0.0.LTS", "bin", `tiarmclang${exe}`),
-      path3.join(ccs, "ccs", "tools", "compiler", "ti-cgt-armllvm_3.2.2.LTS", "bin", `tiarmclang${exe}`)
+      path3.join(ccs, "ccs", "ccs_base", "DebugServer", "bin", isWin ? "DSLite.exe" : "DSLite"),
+      path3.join(ccs, "ccs_base", "DebugServer", "bin", isWin ? "DSLite.exe" : "DSLite")
     ])
   );
-  const sysconfigPath = findExecutableInPath([isWin ? "sysconfig_cli.bat" : "sysconfig_cli.sh", "sysconfig_cli"]) || firstExisting([
-    ...syscfgCandidates,
-    ...ccsCandidates.map(
-      (ccs) => path3.join(ccs, "ccs", "utils", "sysconfig_1.22.0", isWin ? "sysconfig_cli.bat" : "sysconfig_cli.sh")
-    )
-  ]);
-  const sdkPath = firstExisting(sdkCandidates);
-  const jlinkPath = findExecutableInPath(isWin ? ["JLink.exe"] : ["JLinkExe"]) || firstExisting(
-    isWin ? ["C:\\Program Files\\SEGGER\\JLink\\JLink.exe", "C:\\Program Files (x86)\\SEGGER\\JLink\\JLink.exe"] : ["/usr/bin/JLinkExe", "/usr/local/bin/JLinkExe", "/opt/SEGGER/JLink/JLinkExe"]
-  );
-  const openocdPath = findExecutableInPath([`openocd${exe}`]) || firstExisting(
-    isWin ? ["C:\\Program Files\\OpenOCD\\bin\\openocd.exe"] : ["/usr/bin/openocd", "/usr/local/bin/openocd", "/opt/homebrew/bin/openocd"]
-  );
-  const dslitePath = findExecutableInPath([`DSLite${exe}`]) || firstExisting(
-    ccsCandidates.map(
-      (ccs) => path3.join(ccs, "ccs", "ccs_base", "DebugServer", "bin", isWin ? "DSLite.exe" : "DSLite")
-    )
-  );
-  const bslCliPath = findExecutableInPath([`MSPM0_BSL_GUI${exe}`, "mspm0-bsl", "bsl-scripter"]) || firstExisting(
+  const bslCliPath = firstExisting(
     sdkCandidates.map((sdk) => path3.join(sdk, "tools", "bsl", "BSL_GUI_exe", "MSPM0_BSL_GUI.exe"))
-  );
+  ) || findExecutableInPath([`MSPM0_BSL_GUI${exe}`, "mspm0-bsl", "bsl-scripter"]);
   return {
     platform,
     ccsPath,
@@ -3735,6 +5546,37 @@ function detectToolchain() {
       bslCli: Boolean(bslCliPath)
     }
   };
+}
+function resolveOpenOcdScriptsDir(binary) {
+  if (!binary) {
+    return { scriptsDir: "", targetCfg: "target/ti_mspm0.cfg", targetCfgFound: false };
+  }
+  const binDir = path3.dirname(binary);
+  const parent = path3.dirname(binDir);
+  const candidates = [
+    path3.join(parent, "share", "openocd", "scripts"),
+    path3.join(parent, "openocd", "scripts"),
+    path3.join(parent, "scripts"),
+    path3.join(binDir, "scripts"),
+    "/usr/share/openocd/scripts",
+    "/usr/local/share/openocd/scripts"
+  ];
+  let scriptsDir = "";
+  for (const dir of candidates) {
+    if (fs3.existsSync(path3.join(dir, "interface"))) {
+      scriptsDir = dir;
+      break;
+    }
+  }
+  if (!scriptsDir) {
+    return { scriptsDir: "", targetCfg: "target/ti_mspm0.cfg", targetCfgFound: false };
+  }
+  for (const cfg of ["target/ti_mspm0.cfg", "target/ti_mspm0l.cfg"]) {
+    if (fs3.existsSync(path3.join(scriptsDir, cfg))) {
+      return { scriptsDir, targetCfg: cfg, targetCfgFound: true };
+    }
+  }
+  return { scriptsDir, targetCfg: "target/ti_mspm0.cfg", targetCfgFound: false };
 }
 function resolveTiarmclangFromSettings(settings2) {
   const isWin = os2.platform() === "win32";
@@ -3786,7 +5628,10 @@ async function runProcess(command, args, cwd, projectId, emit) {
       const text2 = chunk.toString("utf8");
       stderr += text2;
       for (const line of text2.split(/\r?\n/)) {
-        if (line.trim()) emit(makeLog("terminal", "stderr", line, projectId));
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        const isWarn = /\bwarning\s*:/i.test(trimmed) && !/\berror\s*:/i.test(trimmed);
+        emit(makeLog("terminal", isWarn ? "warning" : "stderr", line, projectId));
       }
     });
     child.on("error", (err) => {
@@ -3883,14 +5728,20 @@ ${res.stderr}`.trim();
     rawOutput: combined
   };
 }
+function formatDuration(ms) {
+  if (ms < 1e3) return `${ms} ms`;
+  return `${(ms / 1e3).toFixed(2)} s`;
+}
 async function runCcsBuild(settings2, projectId, projectDir, emit) {
+  const buildStart = Date.now();
+  const step1Start = Date.now();
+  emit(makeLog("output", "info", `[1/4] Checking CCS 21.0.0 toolchain & MSPM0 SDK for ${MCU_INFO.partNumber}...`, projectId));
   const clang = resolveTiarmclangFromSettings(settings2);
   const buildDir = path3.join(projectDir, "build");
   fs3.mkdirSync(buildDir, { recursive: true });
   if (!clang) {
     const msg = "Code Composer Studio 21.0.0 compiler (tiarmclang) was not found on this host machine. Set your local CCS 21.0.0 and MSPM0 SDK paths in Settings.";
-    emit(makeLog("terminal", "error", msg, projectId));
-    emit(makeLog("output", "stderr", msg, projectId));
+    emit(makeLog("output", "error", `[1/4] Toolchain check failed (${formatDuration(Date.now() - step1Start)}): ${msg}`, projectId));
     return {
       success: false,
       metrics: {
@@ -3918,9 +5769,6 @@ async function runCcsBuild(settings2, projectId, projectDir, emit) {
     };
   }
   const syscfgCli = resolveSysconfigFromSettings(settings2);
-  if (syscfgCli) {
-    await runSysConfigValidation(settings2, projectId, projectDir, emit);
-  }
   const elfPath = path3.join(buildDir, "firmware.out");
   const hexPath = path3.join(buildDir, "firmware.hex");
   const mapPath = path3.join(buildDir, "firmware.map");
@@ -3937,21 +5785,25 @@ async function runCcsBuild(settings2, projectId, projectDir, emit) {
   ];
   const extraSources = [];
   const extraLibs = [];
+  let startupCandidate = "";
+  let driverlibCandidate = "";
+  let linkerCandidate = "";
   if (settings2.sdkPath && fs3.existsSync(settings2.sdkPath)) {
     const sdkSrc = path3.join(settings2.sdkPath, "source");
     const cmsisInc = path3.join(sdkSrc, "third_party", "CMSIS", "Core", "Include");
     if (fs3.existsSync(sdkSrc)) args.push("-I", sdkSrc);
     if (fs3.existsSync(cmsisInc)) args.push("-I", cmsisInc);
-    const startupCandidate = firstExisting([
-      path3.join(sdkSrc, "ti", "devices", "msp", "m0p", "startup_system_files", "ticlang", "startup_mspm0g3507_ticlang.c")
+    startupCandidate = firstExisting([
+      path3.join(sdkSrc, "ti", "devices", "msp", "m0p", "startup_system_files", "ticlang", "startup_mspm0g3507_ticlang.c"),
+      path3.join(sdkSrc, "ti", "devices", "msp", "m0p", "startup_system_files", "ticlang", "startup_mspm0g350x_ticlang.c")
     ]);
     if (startupCandidate) extraSources.push(startupCandidate);
-    const driverlibCandidate = firstExisting([
+    driverlibCandidate = firstExisting([
       path3.join(sdkSrc, "ti", "driverlib", "lib", "ticlang", "m0p", "mspm0g1x0x_g3x0x", "driverlib.a"),
       path3.join(sdkSrc, "ti", "driverlib", "lib", "ticlang", "m0p", "mspm0g350x", "driverlib.a")
     ]);
     if (driverlibCandidate) extraLibs.push(driverlibCandidate);
-    const linkerCandidate = firstExisting([
+    linkerCandidate = firstExisting([
       path3.join(sdkSrc, "ti", "devices", "msp", "m0p", "linker_files", "ticlang", "mspm0g3507.cmd")
     ]);
     if (linkerCandidate) extraLibs.push(linkerCandidate);
@@ -3965,28 +5817,91 @@ async function runCcsBuild(settings2, projectId, projectDir, emit) {
     "-o",
     elfPath
   );
-  emit(makeLog("output", "info", `Starting real CCS 21.0.0 build for ${MCU_INFO.partNumber}...`, projectId));
+  emit(makeLog("output", "stdout", `  compiler : ${clang}`, projectId));
+  emit(makeLog("output", "stdout", `  startup  : ${startupCandidate ? path3.basename(startupCandidate) : "none"}`, projectId));
+  emit(makeLog("output", "stdout", `  driverlib: ${driverlibCandidate ? path3.basename(driverlibCandidate) : "none"}`, projectId));
+  emit(makeLog("output", "stdout", `  linker   : ${linkerCandidate ? path3.basename(linkerCandidate) : "none"}`, projectId));
+  emit(makeLog("output", "stdout", `  sysconfig: ${syscfgCli || "not configured"}`, projectId));
+  emit(makeLog("output", "success", `[1/4] Toolchain & SDK ready (${formatDuration(Date.now() - step1Start)}).`, projectId));
+  const step2Start = Date.now();
+  if (syscfgCli) {
+    emit(makeLog("output", "info", "[2/4] Running TI SysConfig pin & peripheral validation...", projectId));
+    const syscfgRes = await runSysConfigValidation(settings2, projectId, projectDir, emit);
+    const syscfgStream = !syscfgRes.success ? "error" : syscfgRes.warnings.length > 0 ? "warning" : "success";
+    emit(
+      makeLog(
+        "output",
+        syscfgStream,
+        `[2/4] SysConfig validation finished (${formatDuration(Date.now() - step2Start)}) \u2014 ${syscfgRes.conflicts.length} errors, ${syscfgRes.warnings.length} warnings.`,
+        projectId
+      )
+    );
+  } else {
+    emit(makeLog("output", "warning", "[2/4] Skipped SysConfig validation (sysconfig_cli not configured).", projectId));
+  }
+  const step3Start = Date.now();
+  emit(makeLog("output", "info", `[3/4] Compiling & linking firmware for ${MCU_INFO.partNumber} (tiarmclang)...`, projectId));
   const res = await runProcess(clang, args, projectDir, projectId, emit);
   const combined = `${res.stdout}
 ${res.stderr}`.trim();
   const problems = parseCompilerProblems(combined);
-  const mem = parseMemoryMap(mapPath);
   const errors = problems.filter((p) => p.severity === "error").length || (res.code === 0 ? 0 : 1);
   const warnings = problems.filter((p) => p.severity === "warning").length;
-  let producedHex = null;
   const success = res.code === 0;
-  if (success) {
-    const objcopy = path3.join(path3.dirname(clang), os2.platform() === "win32" ? "tiarmobjcopy.exe" : "tiarmobjcopy");
-    if (fs3.existsSync(objcopy)) {
-      const hexRes = await runProcess(objcopy, ["-O", "ihex", elfPath, hexPath], projectDir, projectId, emit);
-      if (hexRes.code === 0 && fs3.existsSync(hexPath)) producedHex = hexPath;
-    }
-  }
   emit(
     makeLog(
       "output",
-      success ? "info" : "stderr",
-      success ? `Build succeeded (${errors} errors, ${warnings} warnings)` : `Build failed with exit code ${res.code}`,
+      success ? warnings > 0 ? "warning" : "success" : "error",
+      `[3/4] Compile & link ${success ? "finished" : "failed"} (${formatDuration(Date.now() - step3Start)}, exit=${res.code}) \u2014 ${errors} errors, ${warnings} warnings.`,
+      projectId
+    )
+  );
+  const step4Start = Date.now();
+  let producedHex = null;
+  const mem = parseMemoryMap(mapPath);
+  if (success) {
+    const objcopy = path3.join(path3.dirname(clang), os2.platform() === "win32" ? "tiarmobjcopy.exe" : "tiarmobjcopy");
+    if (fs3.existsSync(objcopy)) {
+      emit(makeLog("output", "info", "[4/4] Generating Intel HEX image (tiarmobjcopy)...", projectId));
+      const hexRes = await runProcess(objcopy, ["-O", "ihex", elfPath, hexPath], projectDir, projectId, emit);
+      if (hexRes.code === 0 && fs3.existsSync(hexPath)) {
+        producedHex = hexPath;
+        const hexSize = fs3.statSync(hexPath).size;
+        emit(
+          makeLog(
+            "output",
+            "success",
+            `[4/4] HEX generated: ${path3.basename(hexPath)} (${hexSize.toLocaleString()} bytes, ${formatDuration(Date.now() - step4Start)}).`,
+            projectId
+          )
+        );
+      } else {
+        emit(
+          makeLog(
+            "output",
+            "error",
+            `[4/4] HEX generation failed (exit=${hexRes.code}, ${formatDuration(Date.now() - step4Start)}).`,
+            projectId
+          )
+        );
+      }
+    } else {
+      emit(makeLog("output", "warning", "[4/4] Skipped HEX generation (tiarmobjcopy not found).", projectId));
+    }
+    if (mem.flash !== null || mem.sram !== null) {
+      const flashStr = mem.flash !== null ? `${mem.flash.toLocaleString()} / ${MCU_INFO.flashBytes.toLocaleString()} B` : "\u2014";
+      const sramStr = mem.sram !== null ? `${mem.sram.toLocaleString()} / ${MCU_INFO.sramBytes.toLocaleString()} B` : "\u2014";
+      emit(makeLog("output", "info", `  memory   : Flash ${flashStr} | SRAM ${sramStr}`, projectId));
+    }
+  } else {
+    emit(makeLog("output", "warning", "[4/4] Skipped HEX generation due to compile/link failure.", projectId));
+  }
+  const totalDur = formatDuration(Date.now() - buildStart);
+  emit(
+    makeLog(
+      "output",
+      success ? warnings > 0 ? "warning" : "success" : "error",
+      success ? `Build succeeded (${errors} errors, ${warnings} warnings) in ${totalDur}` : `Build failed with exit code ${res.code} in ${totalDur}`,
       projectId
     )
   );
@@ -4009,16 +5924,18 @@ ${res.stderr}`.trim();
   };
 }
 async function runProbeFlash(settings2, projectId, projectDir, emit) {
+  const flashStart = Date.now();
   const probe = settings2.defaultProbe;
   const detected = detectToolchain();
   const firmwarePath = path3.join(projectDir, "build", "firmware.out");
+  emit(makeLog("output", "info", `[1/2] Preparing probe (${probe}) & checking firmware binary...`, projectId));
   let binary = "";
   let args = [];
   if (probe === "jlink") {
     binary = settings2.jlinkPath || detected.jlinkPath;
     if (!binary) {
       const msg = "SEGGER JLinkExe not found. Configure J-Link path in Settings or install SEGGER J-Link Software.";
-      emit(makeLog("terminal", "error", msg, projectId));
+      emit(makeLog("output", "error", `[1/2] Failed: ${msg}`, projectId));
       return { success: false, probe, command: "JLinkExe", rawOutput: msg, missingTool: "JLinkExe" };
     }
     const scriptPath = path3.join(projectDir, "build", "flash.jlink");
@@ -4027,6 +5944,7 @@ async function runProbeFlash(settings2, projectId, projectDir, emit) {
       `device MSPM0G3507
 si SWD
 speed ${settings2.swdClockKhz}
+connect
 loadfile "${firmwarePath}"
 r
 g
@@ -4039,17 +5957,19 @@ qc
     binary = settings2.openocdPath || detected.openocdPath;
     if (!binary) {
       const msg = "OpenOCD executable not found. Configure OpenOCD path in Settings.";
-      emit(makeLog("terminal", "error", msg, projectId));
+      emit(makeLog("output", "error", `[1/2] Failed: ${msg}`, projectId));
       return { success: false, probe, command: "openocd", rawOutput: msg, missingTool: "openocd" };
     }
     const ifaceCfg = probe === "stlink" ? "interface/stlink.cfg" : "interface/cmsis-dap.cfg";
+    const ocdScripts = resolveOpenOcdScriptsDir(binary);
     args = [
+      ...ocdScripts.scriptsDir ? ["-s", ocdScripts.scriptsDir] : [],
       "-f",
       ifaceCfg,
       "-f",
-      "target/ti_mspm0.cfg",
+      ocdScripts.targetCfg,
       "-c",
-      `adapter speed ${settings2.swdClockKhz}`,
+      `adapter speed ${Math.min(12e3, Math.max(100, Number(settings2.swdClockKhz) || 4e3))}`,
       "-c",
       `program "${firmwarePath}" verify reset exit`
     ];
@@ -4057,7 +5977,7 @@ qc
     binary = settings2.dslitePath || detected.dslitePath;
     if (!binary) {
       const msg = "TI DSLite (XDS110) executable not found. Configure CCS 21.0.0 path in Settings.";
-      emit(makeLog("terminal", "error", msg, projectId));
+      emit(makeLog("output", "error", `[1/2] Failed: ${msg}`, projectId));
       return { success: false, probe, command: "DSLite", rawOutput: msg, missingTool: "DSLite" };
     }
     args = ["load", "-f", firmwarePath];
@@ -4065,24 +5985,1979 @@ qc
     binary = settings2.bslCliPath || detected.bslCliPath;
     if (!binary) {
       const msg = "UART BSL CLI tool not found. Configure BSL CLI path in Settings.";
-      emit(makeLog("terminal", "error", msg, projectId));
+      emit(makeLog("output", "error", `[1/2] Failed: ${msg}`, projectId));
       return { success: false, probe, command: "uart_bsl", rawOutput: msg, missingTool: "uart_bsl" };
     }
     args = ["--port", settings2.uartPort || "COM3", "--file", firmwarePath];
   }
   if (!fs3.existsSync(firmwarePath)) {
     const msg = `No compiled firmware found at ${firmwarePath}. Run Build first with CCS 21.0.0.`;
-    emit(makeLog("terminal", "error", msg, projectId));
+    emit(makeLog("output", "error", `[1/2] Failed: ${msg}`, projectId));
     return { success: false, probe, command: binary, rawOutput: msg };
   }
+  const fwSize = fs3.statSync(firmwarePath).size;
+  emit(makeLog("output", "stdout", `  probe    : ${binary}`, projectId));
+  emit(makeLog("output", "stdout", `  firmware : ${path3.basename(firmwarePath)} (${fwSize.toLocaleString()} bytes)`, projectId));
+  emit(makeLog("output", "success", `[1/2] Probe & firmware ready (${formatDuration(Date.now() - flashStart)}).`, projectId));
+  const step2Start = Date.now();
+  emit(makeLog("output", "info", `[2/2] Flashing target ${MCU_INFO.partNumber} via ${probe} (${settings2.swdClockKhz} kHz)...`, projectId));
   const res = await runProcess(binary, args, projectDir, projectId, emit);
+  const flashOk = res.code === 0;
+  emit(
+    makeLog(
+      "output",
+      flashOk ? "success" : "error",
+      flashOk ? `[2/2] Flash succeeded via ${probe} (${formatDuration(Date.now() - step2Start)}).` : `[2/2] Flash failed via ${probe} (exit=${res.code}, ${formatDuration(Date.now() - step2Start)}).`,
+      projectId
+    )
+  );
   return {
-    success: res.code === 0,
+    success: flashOk,
     probe,
     command: `${binary} ${args.join(" ")}`,
     rawOutput: `${res.stdout}
 ${res.stderr}`.trim()
   };
+}
+async function checkCSyntaxWithCompiler(settings2, payload) {
+  const isWin = os2.platform() === "win32";
+  const tiarmclang = resolveTiarmclangFromSettings(settings2);
+  const compiler = tiarmclang || findExecutableInPath(isWin ? ["clang.exe", "gcc.exe"] : ["clang", "gcc"]);
+  if (!compiler) {
+    return { ok: true, compiler: null, diagnostics: [] };
+  }
+  const { source, bodyStartLine } = buildCustomCFullSource(
+    payload.label,
+    payload.inputs,
+    payload.outputs,
+    payload.code,
+    {
+      signatureOverride: payload.signatureOverride,
+      scopeStubs: payload.scopeStubs
+    }
+  );
+  const tmpDir = fs3.mkdtempSync(path3.join(os2.tmpdir(), "mlc-ccheck-"));
+  const tmpFile = path3.join(tmpDir, "block.c");
+  try {
+    fs3.writeFileSync(tmpFile, source, "utf8");
+    const args = ["-fsyntax-only", "-x", "c", "-std=c99", "-Wall", "-Wextra"];
+    if (compiler === tiarmclang) {
+      args.unshift("-mcpu=cortex-m0plus", "-march=thumbv6m", "-mthumb");
+    }
+    args.push(tmpFile);
+    const output = await new Promise((resolve) => {
+      let stderr = "";
+      let child;
+      try {
+        child = spawn(compiler, args, { shell: false, windowsHide: true });
+      } catch (err) {
+        resolve({ code: -1, stderr: err instanceof Error ? err.message : String(err) });
+        return;
+      }
+      child.stderr.on("data", (chunk) => {
+        stderr += chunk.toString("utf8");
+      });
+      child.on("error", (err) => {
+        resolve({ code: -1, stderr: err.message });
+      });
+      child.on("close", (code) => {
+        resolve({ code: code ?? -1, stderr });
+      });
+    });
+    const diagnostics = [];
+    const diagRegex = /^.+?:(\d+):(?:(\d+):)?\s*(fatal error|error|warning|note):\s*(.+)$/;
+    for (const rawLine of output.stderr.split(/\r?\n/)) {
+      const m = rawLine.trim().match(diagRegex);
+      if (!m) continue;
+      const absLine = Number(m[1]);
+      const col = m[2] ? Number(m[2]) : void 0;
+      const sevRaw = m[3];
+      const msg = m[4].trim();
+      const bodyLinesCount = Math.max(1, payload.code.replace(/\r\n/g, "\n").split("\n").length);
+      const relLine = Math.max(1, Math.min(bodyLinesCount, absLine - bodyStartLine + 1));
+      diagnostics.push({
+        line: relLine,
+        column: col ? Math.max(1, col - 4) : void 0,
+        severity: sevRaw.includes("error") ? "error" : sevRaw === "warning" ? "warning" : "info",
+        message: msg,
+        source: "compiler"
+      });
+    }
+    return {
+      ok: output.code === 0 && !diagnostics.some((d) => d.severity === "error"),
+      compiler: path3.basename(compiler),
+      diagnostics
+    };
+  } finally {
+    try {
+      fs3.rmSync(tmpDir, { recursive: true, force: true });
+    } catch {
+    }
+  }
+}
+
+// server/debugger.ts
+import { spawn as spawn2 } from "node:child_process";
+import fs4 from "node:fs";
+import os3 from "node:os";
+import path4 from "node:path";
+
+// shared/debugMap.ts
+function sanitizeCIdent2(name) {
+  const cleaned = name.replace(/[^a-zA-Z0-9_]/g, "_").replace(/^(\d)/, "_$1");
+  return cleaned.length > 0 ? cleaned : "BLOCK";
+}
+function formatHex32(val) {
+  return `0x${(val >>> 0).toString(16).toUpperCase().padStart(8, "0")}`;
+}
+var CORTEX_DEBUG_ADDR = {
+  DHCSR: 3758157296,
+  DEMCR: 3758157308,
+  SYSTICK_CSR: 3758153744,
+  SYSTICK_RVR: 3758153748,
+  SYSTICK_CVR: 3758153752,
+  ICSR: 3758157060
+};
+var MSPM0_PERIPH_BASE = {
+  GPIOA: 1074397184,
+  GPIOB: 1074405376,
+  SYSCTL: 1074458624,
+  VREF: 1073938432,
+  ADC0: 1073741824,
+  ADC1: 1073750016,
+  DAC0: 1073840128,
+  OPA0: 1073872896,
+  OPA1: 1073881088,
+  COMP0: 1073774592,
+  COMP1: 1073782784,
+  COMP2: 1073790976,
+  TIMA0: 1082523648,
+  TIMA1: 1082531840,
+  TIMG0: 1074282496,
+  TIMG6: 1074290688,
+  TIMG7: 1074298880,
+  TIMG8: 1074331648,
+  TIMG12: 1082589184,
+  UART0: 1074823168,
+  UART1: 1074790400,
+  UART2: 1074798592,
+  UART3: 1078984704,
+  I2C0: 1074724864,
+  I2C1: 1074733056,
+  SPI0: 1078362112,
+  SPI1: 1078370304,
+  RTC: 1074348032,
+  DMA: 1078108160,
+  MATHACL: 1078001664,
+  CANFD0: 1079001088
+};
+function getGpioBase(pinName) {
+  const upper = pinName.toUpperCase();
+  const info = getPinMuxInfo(upper);
+  const dioNum = info?.dioNum ?? (Number(upper.replace(/^P[AB]/, "")) || 0);
+  const isB = upper.startsWith("PB");
+  return {
+    base: isB ? MSPM0_PERIPH_BASE.GPIOB : MSPM0_PERIPH_BASE.GPIOA,
+    dioNum,
+    port: isB ? "GPIOB" : "GPIOA"
+  };
+}
+function getInstanceBase(node, fallback) {
+  const raw = String(node.params.instance || node.peripheral || fallback).toUpperCase();
+  const base = MSPM0_PERIPH_BASE[raw] ?? MSPM0_PERIPH_BASE[fallback] ?? 1073741824;
+  return { inst: raw in MSPM0_PERIPH_BASE ? raw : fallback, base };
+}
+function resolveSymAddr(symbolMap, name) {
+  if (!name) return void 0;
+  return symbolMap.get(name);
+}
+function buildDebugTargetMap(graph, symbols = []) {
+  const symbolMap = new Map(symbols.map((s) => [s.name, s.address]));
+  const nodeMap = new Map(graph.nodes.map((n) => [n.id, n]));
+  return graph.nodes.map((node) => {
+    const def = getComponentDef(node.type);
+    const id = sanitizeCIdent2(node.label);
+    const probes = [];
+    let breakpointSymbol;
+    switch (node.type) {
+      case "pin_digital_in":
+      case "pin_digital_out":
+      case "pin_pwm_out":
+      case "pin_uart":
+      case "pin_uart_rx":
+      case "pin_i2c":
+      case "pin_spi":
+      case "pin_mcan_tx":
+      case "pin_mcan_rx": {
+        const pinName = String(node.pin || node.params.pin || "PA0").toUpperCase();
+        const { base, dioNum, port } = getGpioBase(pinName);
+        const mask = 1 << dioNum >>> 0;
+        const isOut = node.type === "pin_digital_out" || node.type === "pin_pwm_out" || node.type === "pin_mcan_tx" || node.type === "pin_uart";
+        const regOffset = isOut ? 4736 : 4992;
+        probes.push({
+          key: "pin_state",
+          label: `${pinName} ${isOut ? "DOUT" : "DIN"}`,
+          source: "mmio",
+          peripheral: port,
+          registerName: isOut ? "DOUT31_0" : "DIN31_0",
+          address: base + regOffset >>> 0,
+          bitShift: dioNum,
+          bitMask: mask,
+          format: "bool",
+          writable: node.type === "pin_digital_out"
+        });
+        break;
+      }
+      case "pin_analog_in": {
+        const pinName = String(node.pin || node.params.pin || "PA25").toUpperCase();
+        const { base, dioNum, port } = getGpioBase(pinName);
+        probes.push({
+          key: "pin_din",
+          label: `${pinName} Analog`,
+          source: "mmio",
+          peripheral: port,
+          registerName: "DIN31_0",
+          address: base + 4992 >>> 0,
+          bitShift: dioNum,
+          bitMask: 1 << dioNum >>> 0,
+          format: "volt"
+        });
+        const adcEdge = graph.edges.find(
+          (e) => e.sourceNodeId === node.id && nodeMap.get(e.targetNodeId)?.type === "adc12"
+        );
+        if (adcEdge) {
+          const adcNode = nodeMap.get(adcEdge.targetNodeId);
+          const { inst, base: adcBase } = getInstanceBase(adcNode, "ADC0");
+          probes.push({
+            key: "adc_res",
+            label: `${inst} MEMRES0`,
+            source: "mmio",
+            peripheral: inst,
+            registerName: "MEMRES[0]",
+            address: adcBase + 4736 >>> 0,
+            bitMask: 4095,
+            format: "volt",
+            unit: "V"
+          });
+        }
+        break;
+      }
+      case "adc12": {
+        const { inst, base } = getInstanceBase(node, "ADC0");
+        probes.push(
+          {
+            key: "memres0",
+            label: "MEMRES[0]",
+            source: "mmio",
+            peripheral: inst,
+            registerName: "MEMRES[0]",
+            address: base + 4736 >>> 0,
+            bitMask: 4095,
+            format: "dec",
+            unit: "cnt"
+          },
+          {
+            key: "status",
+            label: "STATUS",
+            source: "mmio",
+            peripheral: inst,
+            registerName: "STATUS",
+            address: base + 4480 >>> 0,
+            format: "hex"
+          }
+        );
+        breakpointSymbol = `${inst}_IRQHandler`;
+        break;
+      }
+      case "opa": {
+        const { inst, base } = getInstanceBase(node, "OPA0");
+        probes.push(
+          {
+            key: "ctl",
+            label: "CTL",
+            source: "mmio",
+            peripheral: inst,
+            registerName: "CTL",
+            address: base + 4352 >>> 0,
+            bitMask: 1,
+            format: "bool"
+          },
+          {
+            key: "cfg",
+            label: "CFG",
+            source: "mmio",
+            peripheral: inst,
+            registerName: "CFG",
+            address: base + 4360 >>> 0,
+            format: "hex"
+          }
+        );
+        break;
+      }
+      case "dac12": {
+        const { inst, base } = getInstanceBase(node, "DAC0");
+        probes.push(
+          {
+            key: "data0",
+            label: "DATA0",
+            source: "mmio",
+            peripheral: inst,
+            registerName: "DATA0",
+            address: base + 4608 >>> 0,
+            bitMask: 4095,
+            format: "dec",
+            unit: "cnt",
+            writable: true
+          },
+          {
+            key: "stat",
+            label: "STAT",
+            source: "mmio",
+            peripheral: inst,
+            registerName: "STAT",
+            address: base + 4360 >>> 0,
+            format: "hex"
+          }
+        );
+        break;
+      }
+      case "comp": {
+        const { inst, base } = getInstanceBase(node, "COMP0");
+        probes.push({
+          key: "stat",
+          label: "OUT",
+          source: "mmio",
+          peripheral: inst,
+          registerName: "STAT",
+          address: base + 4360 >>> 0,
+          bitMask: 1,
+          format: "bool"
+        });
+        breakpointSymbol = `${inst}_IRQHandler`;
+        break;
+      }
+      case "vref": {
+        const base = MSPM0_PERIPH_BASE.VREF;
+        probes.push(
+          {
+            key: "ctl0",
+            label: "CTL0",
+            source: "mmio",
+            peripheral: "VREF",
+            registerName: "CTL0",
+            address: base + 4352 >>> 0,
+            format: "hex"
+          },
+          {
+            key: "ctl1",
+            label: "READY",
+            source: "mmio",
+            peripheral: "VREF",
+            registerName: "CTL1",
+            address: base + 4356 >>> 0,
+            bitMask: 1,
+            format: "bool"
+          }
+        );
+        break;
+      }
+      case "vss_gnd": {
+        probes.push({
+          key: "gnd",
+          label: "VSS Ref",
+          source: "derived",
+          format: "volt",
+          unit: "V"
+        });
+        break;
+      }
+      case "sysclock": {
+        const base = MSPM0_PERIPH_BASE.SYSCTL;
+        probes.push(
+          {
+            key: "mclkcfg",
+            label: "MCLKCFG",
+            source: "mmio",
+            peripheral: "SYSCTL",
+            registerName: "MCLKCFG",
+            address: base + 4356 >>> 0,
+            format: "hex"
+          },
+          {
+            key: "hsclkcfg",
+            label: "HSCLKCFG",
+            source: "mmio",
+            peripheral: "SYSCTL",
+            registerName: "HSCLKCFG",
+            address: base + 4364 >>> 0,
+            format: "hex"
+          },
+          {
+            key: "clkstatus",
+            label: "CLKSTATUS",
+            source: "mmio",
+            peripheral: "SYSCTL",
+            registerName: "CLKSTATUS",
+            address: base + 4612 >>> 0,
+            format: "hex"
+          }
+        );
+        break;
+      }
+      case "timer_g": {
+        const { inst, base } = getInstanceBase(node, "TIMG0");
+        probes.push(
+          {
+            key: "ctr",
+            label: "CTR",
+            source: "mmio",
+            peripheral: inst,
+            registerName: "CTR",
+            address: base + 6160 >>> 0,
+            bitMask: 65535,
+            format: "dec"
+          },
+          {
+            key: "load",
+            label: "LOAD",
+            source: "mmio",
+            peripheral: inst,
+            registerName: "LOAD",
+            address: base + 6148 >>> 0,
+            bitMask: 65535,
+            format: "dec"
+          }
+        );
+        breakpointSymbol = `${inst}_IRQHandler`;
+        break;
+      }
+      case "pwm_timer": {
+        const { inst, base } = getInstanceBase(node, "TIMA0");
+        const ccOff = node.params.ccChannel === "CC1" ? 6196 : 6192;
+        probes.push(
+          {
+            key: "cc",
+            label: String(node.params.ccChannel || "CC0"),
+            source: "mmio",
+            peripheral: inst,
+            registerName: node.params.ccChannel === "CC1" ? "CC_01[1]" : "CC_01[0]",
+            address: base + ccOff >>> 0,
+            format: "pct",
+            unit: "%",
+            writable: true
+          },
+          {
+            key: "load",
+            label: "LOAD",
+            source: "mmio",
+            peripheral: inst,
+            registerName: "LOAD",
+            address: base + 6148 >>> 0,
+            format: "dec"
+          },
+          {
+            key: "ctr",
+            label: "CTR",
+            source: "mmio",
+            peripheral: inst,
+            registerName: "CTR",
+            address: base + 6160 >>> 0,
+            format: "dec"
+          }
+        );
+        breakpointSymbol = `${inst}_IRQHandler`;
+        break;
+      }
+      case "systick": {
+        probes.push(
+          {
+            key: "ms",
+            label: "g_systick_ms",
+            source: "symbol",
+            symbol: "g_systick_ms",
+            address: resolveSymAddr(symbolMap, "g_systick_ms"),
+            format: "ms",
+            unit: "ms"
+          },
+          {
+            key: "cvr",
+            label: "SYSTICK.CVR",
+            source: "mmio",
+            peripheral: "SYSTICK",
+            registerName: "CVR",
+            address: CORTEX_DEBUG_ADDR.SYSTICK_CVR,
+            bitMask: 16777215,
+            format: "dec"
+          }
+        );
+        breakpointSymbol = "SysTick_Handler";
+        break;
+      }
+      case "dma": {
+        const base = MSPM0_PERIPH_BASE.DMA;
+        const ch = Math.max(0, Math.min(6, Number(String(node.params.channel || "DMA_CH0").replace("DMA_CH", "")) || 0));
+        probes.push(
+          {
+            key: "sz",
+            label: `CH${ch} SZ`,
+            source: "mmio",
+            peripheral: "DMA",
+            registerName: `DMASZ${ch}`,
+            address: base + 4376 + ch * 16 >>> 0,
+            bitMask: 65535,
+            format: "dec"
+          },
+          {
+            key: "ctl",
+            label: `CH${ch} CTL`,
+            source: "mmio",
+            peripheral: "DMA",
+            registerName: `DMACTL${ch}`,
+            address: base + 4368 + ch * 16 >>> 0,
+            format: "hex"
+          }
+        );
+        breakpointSymbol = "DMA_IRQHandler";
+        break;
+      }
+      case "rtc": {
+        const base = MSPM0_PERIPH_BASE.RTC;
+        probes.push(
+          {
+            key: "sec",
+            label: "SEC",
+            source: "mmio",
+            peripheral: "RTC",
+            registerName: "SEC",
+            address: base + 4384 >>> 0,
+            bitMask: 127,
+            format: "dec",
+            unit: "s"
+          },
+          {
+            key: "min",
+            label: "MIN",
+            source: "mmio",
+            peripheral: "RTC",
+            registerName: "MIN",
+            address: base + 4388 >>> 0,
+            bitMask: 127,
+            format: "dec",
+            unit: "m"
+          },
+          {
+            key: "stat",
+            label: "STAT",
+            source: "mmio",
+            peripheral: "RTC",
+            registerName: "STAT",
+            address: base + 4368 >>> 0,
+            format: "hex"
+          }
+        );
+        breakpointSymbol = "RTC_IRQHandler";
+        break;
+      }
+      case "ctrl_reg":
+      case "stat_reg": {
+        const sym = `g_${id}`;
+        probes.push({
+          key: "reg",
+          label: sym,
+          source: "symbol",
+          symbol: sym,
+          address: resolveSymAddr(symbolMap, sym),
+          format: Number(node.params.bits || 8) === 1 ? "bool" : "hex",
+          writable: node.type === "ctrl_reg"
+        });
+        break;
+      }
+      case "filter_lp": {
+        const topo = String(node.params.topology || "BIQUAD_IIR");
+        const symBase = `g_${id}`;
+        const field = topo === "MOVING_AVG" ? "sum" : topo === "BIQUAD_IIR" ? "z1" : "state";
+        const offset = topo === "MOVING_AVG" ? 36 : 0;
+        const baseAddr = resolveSymAddr(symbolMap, symBase);
+        probes.push({
+          key: "state",
+          label: `${symBase}.${field}`,
+          source: "symbol",
+          symbol: symBase,
+          address: baseAddr !== void 0 ? baseAddr + offset >>> 0 : void 0,
+          format: "dec"
+        });
+        breakpointSymbol = `${id}_apply`;
+        break;
+      }
+      case "mathacl": {
+        const base = MSPM0_PERIPH_BASE.MATHACL;
+        probes.push(
+          {
+            key: "res1",
+            label: "RES1",
+            source: "mmio",
+            peripheral: "MATHACL",
+            registerName: "RES1",
+            address: base + 4384 >>> 0,
+            format: "hex"
+          },
+          {
+            key: "status",
+            label: "STATUS",
+            source: "mmio",
+            peripheral: "MATHACL",
+            registerName: "STATUS",
+            address: base + 4356 >>> 0,
+            format: "hex"
+          }
+        );
+        breakpointSymbol = `${id}_compute`;
+        break;
+      }
+      case "pid": {
+        const symBase = `g_${id}`;
+        const baseAddr = resolveSymAddr(symbolMap, symBase);
+        probes.push(
+          {
+            key: "integral",
+            label: `${symBase}.integral`,
+            source: "symbol",
+            symbol: symBase,
+            address: baseAddr !== void 0 ? baseAddr + 12 >>> 0 : void 0,
+            format: "float"
+          },
+          {
+            key: "prev_err",
+            label: `${symBase}.prev_err`,
+            source: "symbol",
+            symbol: symBase,
+            address: baseAddr !== void 0 ? baseAddr + 16 >>> 0 : void 0,
+            format: "float"
+          }
+        );
+        breakpointSymbol = `${id}_step`;
+        break;
+      }
+      case "logic_and":
+      case "logic_or":
+      case "logic_not":
+      case "compare": {
+        probes.push({
+          key: "eval",
+          label: node.type === "compare" ? `${node.params.operator || ">"} ${node.params.threshold ?? 2048}` : "Output",
+          source: "derived",
+          format: "bool"
+        });
+        if (node.type !== "compare") {
+          breakpointSymbol = `${id}_eval`;
+        }
+        break;
+      }
+      case "uart": {
+        const { inst, base } = getInstanceBase(node, "UART0");
+        probes.push(
+          {
+            key: "stat",
+            label: "STAT",
+            source: "mmio",
+            peripheral: inst,
+            registerName: "STAT",
+            address: base + 4376 >>> 0,
+            format: "hex"
+          },
+          {
+            key: "txdata",
+            label: "TXDATA",
+            source: "mmio",
+            peripheral: inst,
+            registerName: "TXDATA",
+            address: base + 4384 >>> 0,
+            bitMask: 255,
+            format: "hex"
+          },
+          {
+            key: "rxdata",
+            label: "RXDATA",
+            source: "mmio",
+            peripheral: inst,
+            registerName: "RXDATA",
+            address: base + 4388 >>> 0,
+            bitMask: 255,
+            format: "hex"
+          }
+        );
+        breakpointSymbol = `${inst}_IRQHandler`;
+        break;
+      }
+      case "i2c": {
+        const { inst, base } = getInstanceBase(node, "I2C0");
+        probes.push(
+          {
+            key: "msr",
+            label: "MSR",
+            source: "mmio",
+            peripheral: inst,
+            registerName: "MSR",
+            address: base + 4616 >>> 0,
+            format: "hex"
+          },
+          {
+            key: "mdr",
+            label: "MDR",
+            source: "mmio",
+            peripheral: inst,
+            registerName: "MDR",
+            address: base + 4620 >>> 0,
+            bitMask: 255,
+            format: "hex"
+          }
+        );
+        break;
+      }
+      case "spi": {
+        const { inst, base } = getInstanceBase(node, "SPI0");
+        probes.push(
+          {
+            key: "stat",
+            label: "STAT",
+            source: "mmio",
+            peripheral: inst,
+            registerName: "STAT",
+            address: base + 4372 >>> 0,
+            format: "hex"
+          },
+          {
+            key: "rxdata",
+            label: "RXDATA",
+            source: "mmio",
+            peripheral: inst,
+            registerName: "RXDATA",
+            address: base + 4400 >>> 0,
+            bitMask: 65535,
+            format: "hex"
+          }
+        );
+        break;
+      }
+      case "mcan": {
+        const base = MSPM0_PERIPH_BASE.CANFD0;
+        probes.push(
+          {
+            key: "cccr",
+            label: "CCCR",
+            source: "mmio",
+            peripheral: "CANFD0",
+            registerName: "CCCR",
+            address: base + 4120 >>> 0,
+            format: "hex"
+          },
+          {
+            key: "psr",
+            label: "PSR",
+            source: "mmio",
+            peripheral: "CANFD0",
+            registerName: "PSR",
+            address: base + 4164 >>> 0,
+            format: "hex"
+          }
+        );
+        breakpointSymbol = "CANFD0_IRQHandler";
+        break;
+      }
+      case "isr_event": {
+        const srcEdge = graph.edges.find((e) => e.targetNodeId === node.id);
+        const srcNode = srcEdge ? nodeMap.get(srcEdge.sourceNodeId) : void 0;
+        if (srcNode?.type === "timer_g" || srcNode?.type === "pwm_timer" || srcNode?.type === "comp" || srcNode?.type === "uart" || srcNode?.type === "adc12") {
+          const inst = String(srcNode.params.instance || srcNode.peripheral || "").toUpperCase();
+          if (inst) breakpointSymbol = `${inst}_IRQHandler`;
+        } else if (srcNode?.type === "dma") {
+          breakpointSymbol = "DMA_IRQHandler";
+        } else if (srcNode?.type === "rtc") {
+          breakpointSymbol = "RTC_IRQHandler";
+        } else if (srcNode?.type === "mcan") {
+          breakpointSymbol = "CANFD0_IRQHandler";
+        } else {
+          breakpointSymbol = `${id}_Handler`;
+        }
+        probes.push({
+          key: "irq",
+          label: breakpointSymbol || "IRQ",
+          source: "derived",
+          format: "bool"
+        });
+        break;
+      }
+      case "rtos_task": {
+        const dueSym = `g_${id}_due`;
+        probes.push(
+          {
+            key: "due",
+            label: dueSym,
+            source: "symbol",
+            symbol: dueSym,
+            address: resolveSymAddr(symbolMap, dueSym),
+            format: "bool",
+            writable: true
+          },
+          {
+            key: "tick",
+            label: "g_systick_ms",
+            source: "symbol",
+            symbol: "g_systick_ms",
+            address: resolveSymAddr(symbolMap, "g_systick_ms"),
+            format: "ms",
+            unit: "ms"
+          }
+        );
+        breakpointSymbol = `${id}_run`;
+        break;
+      }
+      case "delay": {
+        probes.push({
+          key: "tick",
+          label: "g_systick_ms",
+          source: "symbol",
+          symbol: "g_systick_ms",
+          address: resolveSymAddr(symbolMap, "g_systick_ms"),
+          format: "ms",
+          unit: "ms"
+        });
+        breakpointSymbol = node.params.mode === "BLOCKING" ? `${id}_wait` : `${id}_elapsed`;
+        break;
+      }
+      case "custom_c": {
+        const fnId = sanitizeCFuncName(node.label);
+        breakpointSymbol = `${fnId}_fn`;
+        const region = getNodeExecutionRegion(graph, node);
+        if (region && region.params.regionKind === "periodic") {
+          const dueSym = `g_${sanitizeCIdent2(region.label)}_due`;
+          probes.push({
+            key: "region_due",
+            label: dueSym,
+            source: "symbol",
+            symbol: dueSym,
+            address: resolveSymAddr(symbolMap, dueSym),
+            format: "bool"
+          });
+        } else {
+          probes.push({
+            key: "fn_state",
+            label: `${fnId}_fn`,
+            source: "derived",
+            format: "bool"
+          });
+        }
+        break;
+      }
+      case "exec_region": {
+        const kind = String(node.params.regionKind || "main_loop");
+        if (kind === "periodic") {
+          const dueSym = `g_${id}_due`;
+          probes.push({
+            key: "due",
+            label: dueSym,
+            source: "symbol",
+            symbol: dueSym,
+            address: resolveSymAddr(symbolMap, dueSym),
+            format: "bool",
+            writable: true
+          });
+        } else if (kind === "sub_loop") {
+          breakpointSymbol = `${id}_run`;
+          probes.push({
+            key: "entry",
+            label: `${id}_run`,
+            source: "derived",
+            format: "bool"
+          });
+        } else {
+          probes.push({
+            key: "active",
+            label: kind === "init" ? "Init" : "main()",
+            source: "derived",
+            format: "bool"
+          });
+        }
+        break;
+      }
+      case "call_region": {
+        const targetId = String(node.params.targetRegion || "").trim();
+        const target = targetId ? nodeMap.get(targetId) : void 0;
+        if (target) {
+          breakpointSymbol = `${sanitizeCIdent2(target.label)}_run`;
+        }
+        probes.push({
+          key: "call",
+          label: target ? `\u2192 ${target.label}()` : "Target",
+          source: "derived",
+          format: "bool"
+        });
+        break;
+      }
+      default: {
+        probes.push({
+          key: "state",
+          label: "State",
+          source: "derived",
+          format: "hex"
+        });
+      }
+    }
+    return {
+      nodeId: node.id,
+      label: node.label,
+      type: node.type,
+      category: def?.category ?? "code_control",
+      probes,
+      breakpointSymbol,
+      breakpointAddress: resolveSymAddr(symbolMap, breakpointSymbol)
+    };
+  });
+}
+function uint32ToFloat(u) {
+  const buf = new ArrayBuffer(4);
+  const view = new DataView(buf);
+  view.setUint32(0, u >>> 0, true);
+  return view.getFloat32(0, true);
+}
+function formatProbeValue(probe, raw, context) {
+  const masked = probe.bitMask !== void 0 ? raw >>> 0 & probe.bitMask >>> 0 : raw >>> 0;
+  const shifted = probe.bitShift ? masked >>> probe.bitShift : masked;
+  switch (probe.format) {
+    case "bool":
+      return shifted !== 0 ? "HIGH" : "LOW";
+    case "dec":
+      return `${shifted | 0}${probe.unit ? ` ${probe.unit}` : ""}`;
+    case "hex":
+      return `0x${(shifted >>> 0).toString(16).toUpperCase()}`;
+    case "ms":
+      return `${shifted >>> 0} ms`;
+    case "hz":
+      return `${shifted >>> 0} Hz`;
+    case "volt": {
+      const refV = context?.vrefVolt ?? 3.3;
+      const volts = Math.min(4095, shifted & 4095) / 4095 * refV;
+      return `${volts.toFixed(2)} V`;
+    }
+    case "pct": {
+      const load = context?.loadVal && context.loadVal > 0 ? context.loadVal : 0;
+      if (load > 0) {
+        const pct = Math.min(100, Math.round(shifted / load * 100));
+        return `${pct}%`;
+      }
+      return `${shifted >>> 0}`;
+    }
+    case "float": {
+      const f = uint32ToFloat(raw);
+      return Number.isFinite(f) ? f.toFixed(2) : "NaN";
+    }
+    default:
+      return `0x${(shifted >>> 0).toString(16).toUpperCase()}`;
+  }
+}
+function evaluateDebugSnapshot(graph, descriptors, rawReads, pc, connected) {
+  const nodeMap = new Map(graph.nodes.map((n) => [n.id, n]));
+  const nodeValues = {};
+  const getAddrVal = (addr) => {
+    if (addr === void 0) return null;
+    const k = formatHex32(addr);
+    return k in rawReads ? rawReads[k] : null;
+  };
+  const vrefNode = graph.nodes.find((n) => n.type === "vref");
+  const vrefVolt = vrefNode?.params.voltage === "1.4V" ? 1.4 : vrefNode?.params.voltage === "2.5V" ? 2.5 : 3.3;
+  for (const desc2 of descriptors) {
+    const node = nodeMap.get(desc2.nodeId);
+    if (!node) continue;
+    const details = [];
+    let primaryText = connected ? "\u2014" : "OFFLINE";
+    let secondaryText;
+    let rawValue = null;
+    let active = false;
+    let level = 0;
+    let source = "unavailable";
+    let pwmLoad;
+    if (node.type === "pwm_timer") {
+      const loadProbe = desc2.probes.find((p) => p.key === "load");
+      const lv = getAddrVal(loadProbe?.address);
+      if (lv !== null && lv > 0) pwmLoad = lv;
+    }
+    for (const p of desc2.probes) {
+      const val = getAddrVal(p.address);
+      const text2 = p.key === "gnd" && node.type === "vss_gnd" ? "0.00 V" : val !== null ? formatProbeValue(p, val, { loadVal: pwmLoad, vrefVolt }) : p.source === "derived" ? "\u2014" : "unmapped";
+      details.push({
+        key: p.key,
+        label: p.label,
+        text: text2,
+        addressHex: p.address !== void 0 ? formatHex32(p.address) : void 0,
+        symbol: p.symbol,
+        writable: p.writable,
+        rawValue: val
+      });
+      if (val !== null && source === "unavailable") {
+        rawValue = val;
+        primaryText = text2;
+        source = "hardware";
+        const masked = p.bitMask !== void 0 ? val >>> 0 & p.bitMask >>> 0 : val >>> 0;
+        const shifted = p.bitShift ? masked >>> p.bitShift : masked;
+        if (p.format === "bool") {
+          active = shifted !== 0;
+          level = active ? 1 : 0;
+        } else if (p.format === "volt" || node.type === "adc12" || node.type === "dac12") {
+          level = Math.min(1, (shifted & 4095) / 4095);
+          active = level > 0.01;
+          if (node.type === "adc12") {
+            secondaryText = `${((shifted & 4095) / 4095 * vrefVolt).toFixed(2)}V`;
+          }
+        } else if (p.format === "pct" && pwmLoad) {
+          level = Math.min(1, shifted / pwmLoad);
+          active = level > 0.01;
+        } else {
+          active = shifted !== 0;
+          level = active ? 0.75 : 0;
+        }
+      }
+    }
+    if (node.type === "vss_gnd" && connected) {
+      primaryText = "0.00 V";
+      source = "derived";
+      rawValue = 0;
+      active = false;
+      level = 0;
+    }
+    if (node.type === "sysclock" && source === "hardware") {
+      primaryText = `${Number(node.params.mclkMhz || 80)} MHz`;
+      active = true;
+      level = 1;
+    }
+    if (node.type === "vref" && source === "hardware") {
+      primaryText = `${String(node.params.voltage || "1.4V")}`;
+      active = true;
+      level = 1;
+    }
+    const atBreakpoint = pc !== null && desc2.breakpointAddress !== void 0 && pc >= desc2.breakpointAddress && pc < desc2.breakpointAddress + 256;
+    if (atBreakpoint) {
+      active = true;
+      level = 1;
+      secondaryText = `PC ${formatHex32(pc)}`;
+    }
+    nodeValues[node.id] = {
+      nodeId: node.id,
+      label: node.label,
+      type: node.type,
+      primaryText,
+      secondaryText,
+      rawValue,
+      active,
+      level,
+      source,
+      details,
+      breakpointAddress: desc2.breakpointAddress,
+      breakpointSymbol: desc2.breakpointSymbol
+    };
+  }
+  const getInputVal = (nodeId, portId) => {
+    const edge = graph.edges.find(
+      (e) => e.targetNodeId === nodeId && (!portId || e.targetPortId === portId)
+    );
+    return edge ? nodeValues[edge.sourceNodeId] : void 0;
+  };
+  for (let pass = 0; pass < 4; pass++) {
+    for (const node of graph.nodes) {
+      if (node.type === "logic_not") {
+        const src = getInputVal(node.id, "in");
+        if (src && src.source !== "unavailable") {
+          const out = !src.active;
+          nodeValues[node.id] = {
+            ...nodeValues[node.id],
+            primaryText: out ? "HIGH" : "LOW",
+            rawValue: out ? 1 : 0,
+            active: out,
+            level: out ? 1 : 0,
+            source: "derived"
+          };
+        }
+      } else if (node.type === "logic_and" || node.type === "logic_or") {
+        const a2 = getInputVal(node.id, "a");
+        const b = getInputVal(node.id, "b");
+        if (a2 && b && (a2.source !== "unavailable" || b.source !== "unavailable")) {
+          const out = node.type === "logic_and" ? a2.active && b.active : a2.active || b.active;
+          nodeValues[node.id] = {
+            ...nodeValues[node.id],
+            primaryText: out ? "HIGH" : "LOW",
+            rawValue: out ? 1 : 0,
+            active: out,
+            level: out ? 1 : 0,
+            source: "derived"
+          };
+        }
+      } else if (node.type === "compare") {
+        const inp = getInputVal(node.id, "in");
+        if (inp && inp.source !== "unavailable" && inp.rawValue !== null) {
+          const threshold = Number(node.params.threshold ?? 2048);
+          const op = String(node.params.operator || ">");
+          const v = inp.rawValue & 4095;
+          const out = op === ">" ? v > threshold : op === ">=" ? v >= threshold : op === "<" ? v < threshold : op === "<=" ? v <= threshold : v === threshold;
+          nodeValues[node.id] = {
+            ...nodeValues[node.id],
+            primaryText: out ? "TRIP" : "OK",
+            secondaryText: `${v}`,
+            rawValue: out ? 1 : 0,
+            active: out,
+            level: out ? 1 : 0,
+            source: "derived"
+          };
+        }
+      }
+    }
+  }
+  const regionStates = {};
+  for (const node of graph.nodes) {
+    if (node.type !== "exec_region") continue;
+    const kind = String(node.params.regionKind || "main_loop");
+    const nv = nodeValues[node.id];
+    const active = connected && (nv?.active || kind === "main_loop");
+    regionStates[node.id] = {
+      nodeId: node.id,
+      label: node.label,
+      regionKind: kind,
+      active,
+      badgeText: !connected ? "" : kind === "periodic" ? nv?.active ? "DUE" : "WAIT" : kind === "sub_loop" ? nv?.active ? "EXEC" : "IDLE" : kind === "init" ? "BOOT" : kind === "isr" ? nv?.active ? "IRQ" : "ARMED" : "RUN"
+    };
+  }
+  const edgeStates = {};
+  for (const edge of graph.edges) {
+    const srcVal = nodeValues[edge.sourceNodeId];
+    edgeStates[edge.id] = {
+      edgeId: edge.id,
+      active: Boolean(connected && srcVal?.active),
+      level: connected ? srcVal?.level ?? 0 : 0,
+      label: connected && srcVal && srcVal.source !== "unavailable" ? srcVal.primaryText : ""
+    };
+  }
+  return { nodeValues, edgeStates, regionStates };
+}
+
+// server/debugger.ts
+var MAX_OUTPUT_BYTES = 256 * 1024;
+var MAX_CONSECUTIVE_ERRORS = 3;
+var DEFAULT_CMD_TIMEOUT_MS = 5500;
+var sessions = /* @__PURE__ */ new Map();
+var symbolCache = /* @__PURE__ */ new Map();
+var activeChildren = /* @__PURE__ */ new Set();
+var exitHookRegistered = false;
+function ensureExitHook() {
+  if (exitHookRegistered) return;
+  exitHookRegistered = true;
+  const cleanup = () => {
+    for (const child of activeChildren) {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+      }
+    }
+    activeChildren.clear();
+  };
+  process.once("exit", cleanup);
+  process.once("SIGINT", cleanup);
+  process.once("SIGTERM", cleanup);
+}
+function getOrCreateSession(projectId, probe) {
+  let s = sessions.get(projectId);
+  if (!s) {
+    s = {
+      projectId,
+      connected: false,
+      probe,
+      cpuState: "DISCONNECTED",
+      pc: null,
+      lastSnapshot: null,
+      breakpoints: /* @__PURE__ */ new Set(),
+      consecutiveErrors: 0,
+      pollInFlight: false,
+      queue: Promise.resolve()
+    };
+    sessions.set(projectId, s);
+  }
+  return s;
+}
+function withProjectLock(session, fn) {
+  const run = session.queue.then(fn, fn);
+  session.queue = run.then(
+    () => void 0,
+    () => void 0
+  );
+  return run;
+}
+function clampSwdClockKhz(raw) {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return 4e3;
+  return Math.min(12e3, Math.max(100, Math.round(n)));
+}
+function isSafeWritableAddress(addr) {
+  if (!Number.isFinite(addr) || addr < 0) return false;
+  const u = addr >>> 0;
+  if ((u & 3) !== 0) return false;
+  const inSram = u >= 536870912 && u <= 540016639;
+  const inMmio = u >= 1073741824 && u <= 1090519039;
+  return inSram || inMmio;
+}
+function makeDebugLog(stream, text2, projectId) {
+  return {
+    id: `dbg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+    channel: "output",
+    stream,
+    text: text2,
+    projectId
+  };
+}
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+function parseLinkerMapSymbols(mapPath) {
+  if (!fs4.existsSync(mapPath)) return [];
+  const results = [];
+  const seen = /* @__PURE__ */ new Set();
+  try {
+    const content = fs4.readFileSync(mapPath, "utf8");
+    const tiSymRegex = /^\s*([0-9a-fA-F]{8})\s+([A-Za-z_][A-Za-z0-9_]*)\s*$/gm;
+    let m;
+    while ((m = tiSymRegex.exec(content)) !== null) {
+      const addr = parseInt(m[1], 16) >>> 0;
+      const name = m[2];
+      if (!seen.has(name) && addr < 1342177280) {
+        seen.add(name);
+        results.push({ name, address: addr, size: 4 });
+      }
+    }
+  } catch {
+  }
+  return results;
+}
+async function runQuickCommand(binary, args, timeoutMs = DEFAULT_CMD_TIMEOUT_MS) {
+  ensureExitHook();
+  return new Promise((resolve) => {
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+    let child;
+    let killTimer;
+    try {
+      child = spawn2(binary, args, { shell: false, windowsHide: true });
+    } catch (err) {
+      resolve({
+        code: -1,
+        stdout: "",
+        stderr: err instanceof Error ? err.message : String(err),
+        timedOut: false
+      });
+      return;
+    }
+    activeChildren.add(child);
+    const finalize = (code, timedOut, extraErr) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (killTimer) clearTimeout(killTimer);
+      activeChildren.delete(child);
+      resolve({
+        code,
+        stdout,
+        stderr: extraErr ? `${stderr}${stderr ? "\n" : ""}${extraErr}` : stderr,
+        timedOut
+      });
+    };
+    const timer = setTimeout(() => {
+      try {
+        child.kill("SIGTERM");
+      } catch {
+      }
+      killTimer = setTimeout(() => {
+        try {
+          if (!child.killed) child.kill("SIGKILL");
+        } catch {
+        }
+      }, 500);
+      finalize(-2, true, `Probe command timed out after ${timeoutMs} ms.`);
+    }, timeoutMs);
+    child.stdout?.on("data", (chunk) => {
+      if (stdout.length < MAX_OUTPUT_BYTES) {
+        stdout += chunk.toString("utf8").slice(0, MAX_OUTPUT_BYTES - stdout.length);
+      }
+    });
+    child.stderr?.on("data", (chunk) => {
+      if (stderr.length < MAX_OUTPUT_BYTES) {
+        stderr += chunk.toString("utf8").slice(0, MAX_OUTPUT_BYTES - stderr.length);
+      }
+    });
+    child.on("error", (err) => finalize(-1, false, err.message));
+    child.on("close", (code) => finalize(code ?? -1, false));
+  });
+}
+function listCompilerSubdirs(parent) {
+  if (!parent || !fs4.existsSync(parent)) return [];
+  try {
+    return fs4.readdirSync(parent, { withFileTypes: true }).filter((d) => d.isDirectory() && d.name.toLowerCase().startsWith("ti-cgt-armllvm")).map((d) => path4.join(parent, d.name)).sort().reverse();
+  } catch {
+    return [];
+  }
+}
+function findNmBinary(settings2) {
+  const isWin = os3.platform() === "win32";
+  const exe = isWin ? ".exe" : "";
+  const detected = detectToolchain();
+  if (detected.tiarmclangPath) {
+    const tiNm = path4.join(path4.dirname(detected.tiarmclangPath), `tiarmnm${exe}`);
+    if (fs4.existsSync(tiNm)) return tiNm;
+  }
+  if (settings2.ccsPath) {
+    const directCandidates = [
+      path4.join(settings2.ccsPath, "bin", `tiarmnm${exe}`),
+      ...listCompilerSubdirs(path4.join(settings2.ccsPath, "ccs", "tools", "compiler")).map(
+        (d) => path4.join(d, "bin", `tiarmnm${exe}`)
+      ),
+      ...listCompilerSubdirs(path4.join(settings2.ccsPath, "tools", "compiler")).map(
+        (d) => path4.join(d, "bin", `tiarmnm${exe}`)
+      )
+    ];
+    for (const c of directCandidates) {
+      if (fs4.existsSync(c)) return c;
+    }
+  }
+  const pathEnv = process.env.PATH || "";
+  const names = [`tiarmnm${exe}`, `arm-none-eabi-nm${exe}`, `llvm-nm${exe}`, `nm${exe}`];
+  for (const name of names) {
+    for (const dir of pathEnv.split(path4.delimiter).filter(Boolean)) {
+      const candidate = path4.join(dir, name);
+      if (fs4.existsSync(candidate)) return candidate;
+    }
+  }
+  return "";
+}
+async function loadProjectSymbols(projectDir, settings2) {
+  const elfPath = path4.join(projectDir, "build", "firmware.out");
+  const mapPath = path4.join(projectDir, "build", "firmware.map");
+  const elfExists = fs4.existsSync(elfPath);
+  const mapExists = fs4.existsSync(mapPath);
+  const elfMtimeMs = elfExists ? fs4.statSync(elfPath).mtimeMs : 0;
+  const mapMtimeMs = mapExists ? fs4.statSync(mapPath).mtimeMs : 0;
+  const cached = symbolCache.get(projectDir);
+  if (cached && cached.elfExists === elfExists && cached.mapExists === mapExists && cached.elfMtimeMs === elfMtimeMs && cached.mapMtimeMs === mapMtimeMs) {
+    return { elfExists, mapExists, symbols: cached.symbols };
+  }
+  const byName = /* @__PURE__ */ new Map();
+  for (const s of parseLinkerMapSymbols(mapPath)) {
+    byName.set(s.name, s);
+  }
+  if (elfExists) {
+    const nmBin = findNmBinary(settings2);
+    if (nmBin) {
+      const res = await runQuickCommand(nmBin, ["-n", "-S", elfPath], 5e3);
+      if (res.code === 0) {
+        for (const line of res.stdout.split(/\r?\n/)) {
+          const m = /^([0-9a-fA-F]{8})(?:\s+([0-9a-fA-F]+))?\s+([A-Za-z])\s+([A-Za-z_][A-Za-z0-9_]*)$/.exec(
+            line.trim()
+          );
+          if (!m) continue;
+          const addr = parseInt(m[1], 16) >>> 0;
+          const size = m[2] ? parseInt(m[2], 16) : 4;
+          const name = m[4];
+          byName.set(name, { name, address: addr, size, section: m[3] });
+        }
+      }
+    }
+  }
+  const symbols = Array.from(byName.values()).sort((a2, b) => a2.address - b.address);
+  symbolCache.set(projectDir, { elfMtimeMs, mapMtimeMs, elfExists, mapExists, symbols });
+  return { elfExists, mapExists, symbols };
+}
+function collectProbeAddresses(descriptors) {
+  const set = /* @__PURE__ */ new Set();
+  set.add(CORTEX_DEBUG_ADDR.DHCSR);
+  for (const desc2 of descriptors) {
+    for (const p of desc2.probes) {
+      if (p.address !== void 0 && Number.isFinite(p.address)) {
+        set.add(p.address >>> 0);
+      }
+    }
+  }
+  return Array.from(set).sort((a2, b) => a2 - b);
+}
+function resolveProbeBinary(settings2) {
+  const probe = settings2.defaultProbe;
+  const detected = detectToolchain();
+  if (probe === "jlink") {
+    const binary = settings2.jlinkPath || detected.jlinkPath;
+    if (!binary || !fs4.existsSync(binary)) {
+      return {
+        probe,
+        binary: "",
+        missingTool: "JLinkExe",
+        error: "SEGGER JLinkExe not found on this host. Install SEGGER J-Link Software or configure its path in Settings."
+      };
+    }
+    return { probe, binary };
+  }
+  if (probe === "openocd" || probe === "cmsis_dap" || probe === "stlink") {
+    const binary = settings2.openocdPath || detected.openocdPath;
+    if (!binary || !fs4.existsSync(binary)) {
+      return {
+        probe,
+        binary: "",
+        missingTool: "openocd",
+        error: "OpenOCD executable not found on this host. Install TI OpenOCD or configure openocdPath in Settings."
+      };
+    }
+    return { probe, binary };
+  }
+  if (probe === "xds110") {
+    const binary = settings2.dslitePath || detected.dslitePath;
+    if (!binary || !fs4.existsSync(binary)) {
+      return {
+        probe,
+        binary: "",
+        missingTool: "DSLite",
+        error: "TI DSLite (XDS110) not found. Configure CCS 21.0.0 path in Settings, or switch to J-Link / OpenOCD for live SWD reads."
+      };
+    }
+    return {
+      probe,
+      binary,
+      error: "Live SWD memory polling is supported via J-Link, OpenOCD, CMSIS-DAP, and ST-Link. XDS110 supports Build & Flash."
+    };
+  }
+  return {
+    probe,
+    binary: "",
+    error: "UART BSL is bootloader-only and does not support live JTAG/SWD debugging. Select J-Link, OpenOCD, CMSIS-DAP, or ST-Link in Settings."
+  };
+}
+function buildDebugReadiness(projectDir, settings2, elfExists, mapExists) {
+  const probeInfo = resolveProbeBinary(settings2);
+  const probe = settings2.defaultProbe;
+  const isOcd = probe === "openocd" || probe === "cmsis_dap" || probe === "stlink";
+  const ocdScripts = isOcd ? resolveOpenOcdScriptsDir(probeInfo.binary) : { scriptsDir: "", targetCfg: "", targetCfgFound: true };
+  const nmBinary = findNmBinary(settings2);
+  const swdClockKhz = clampSwdClockKhz(settings2.swdClockKhz);
+  const issues = [];
+  const setupHints = [];
+  if (!probeInfo.binary) {
+    issues.push(probeInfo.error || `${probe} binary not found.`);
+    if (probe === "jlink") {
+      setupHints.push(
+        os3.platform() === "win32" ? "Install SEGGER J-Link Software (default C:\\Program Files\\SEGGER\\JLink*) and click Rescan in Settings." : "Install SEGGER J-Link Software (default /opt/SEGGER/JLink*) or add JLinkExe to PATH."
+      );
+    } else if (isOcd) {
+      setupHints.push(
+        "Install OpenOCD with TI MSPM0 target support (e.g. under C:\\ti\\openocd or /opt/ti/openocd) and set its path in Settings."
+      );
+    } else if (probe === "uart_bsl") {
+      setupHints.push("Change Default Probe to J-Link, OpenOCD, CMSIS-DAP, or ST-Link in Settings for SWD debugging.");
+    }
+  } else if (probeInfo.error) {
+    issues.push(probeInfo.error);
+  }
+  if (isOcd && probeInfo.binary) {
+    if (!ocdScripts.scriptsDir) {
+      issues.push("OpenOCD scripts directory (containing interface/ and target/) was not found.");
+      setupHints.push("Ensure OpenOCD ships with share/openocd/scripts alongside the executable.");
+    } else if (!ocdScripts.targetCfgFound) {
+      issues.push(`MSPM0 target config (${ocdScripts.targetCfg}) was not found inside ${ocdScripts.scriptsDir}.`);
+      setupHints.push("Use a TI MSPM0-enabled OpenOCD build containing target/ti_mspm0.cfg.");
+    }
+  }
+  if (!elfExists && !mapExists) {
+    issues.push(`No built firmware symbols found in ${path4.join(projectDir, "build")}.`);
+    setupHints.push("Run Build first so SRAM variables (g_*) and breakpoint function addresses resolve from firmware.map / firmware.out.");
+  } else if (elfExists && !nmBinary) {
+    issues.push("No nm symbol reader (tiarmnm / arm-none-eabi-nm) found; falling back to linker .map symbols only.");
+  }
+  const ready = Boolean(probeInfo.binary) && !probeInfo.error && (!isOcd || Boolean(ocdScripts.scriptsDir) && ocdScripts.targetCfgFound);
+  return {
+    ready,
+    platform: os3.platform(),
+    probe,
+    probeBinary: probeInfo.binary,
+    probeBinaryFound: Boolean(probeInfo.binary),
+    scriptsDir: ocdScripts.scriptsDir,
+    targetCfg: ocdScripts.targetCfg,
+    targetCfgFound: ocdScripts.targetCfgFound,
+    nmBinary,
+    nmFound: Boolean(nmBinary),
+    elfExists,
+    mapExists,
+    swdClockKhz,
+    issues,
+    setupHints
+  };
+}
+function parseJLinkMemoryOutput(output) {
+  const rawReads = {};
+  const registers = {};
+  let pc = null;
+  for (const line of output.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    const memMatch = /^([0-9a-fA-F]{8})\s*=\s*([0-9a-fA-F]{8})\b/.exec(trimmed);
+    if (memMatch) {
+      const addr = parseInt(memMatch[1], 16) >>> 0;
+      const val = parseInt(memMatch[2], 16) >>> 0;
+      rawReads[formatHex32(addr)] = val;
+    }
+    const pcMatch = /\bPC\s*=\s*([0-9a-fA-F]{8})\b/i.exec(line);
+    if (pcMatch) {
+      pc = parseInt(pcMatch[1], 16) >>> 0;
+      registers.PC = pc;
+    }
+    const rMatch = /\b(SP|LR|R13|R14|XPSR)\s*=\s*([0-9a-fA-F]{8})\b/gi;
+    let rm;
+    while ((rm = rMatch.exec(line)) !== null) {
+      registers[rm[1].toUpperCase()] = parseInt(rm[2], 16) >>> 0;
+    }
+  }
+  return { rawReads, pc, registers };
+}
+function parseOpenOcdMemoryOutput(output) {
+  const rawReads = {};
+  const registers = {};
+  let pc = null;
+  for (const line of output.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    const memMatch = /^(0x[0-9a-fA-F]+):\s*([0-9a-fA-F]{8})\b/.exec(trimmed);
+    if (memMatch) {
+      const addr = parseInt(memMatch[1], 16) >>> 0;
+      const val = parseInt(memMatch[2], 16) >>> 0;
+      rawReads[formatHex32(addr)] = val;
+    }
+    const pcMatch = /\bpc\s*\(\/32\):\s*(0x[0-9a-fA-F]+)/i.exec(line);
+    if (pcMatch) {
+      pc = parseInt(pcMatch[1], 16) >>> 0;
+      registers.PC = pc;
+    }
+  }
+  return { rawReads, pc, registers };
+}
+function isTransientProbeError(text2) {
+  return /timed out|busy|temporary|reset failed|transfer error|swd wait|retrying|resource busy/i.test(
+    text2
+  );
+}
+async function executeProbeReadBatchOnce(settings2, binary, addresses, extraCommands) {
+  const probe = settings2.defaultProbe;
+  const swdKhz = clampSwdClockKhz(settings2.swdClockKhz);
+  const includeRegs = extraCommands?.includeRegs ?? true;
+  if (probe === "jlink") {
+    const tmpDir = fs4.mkdtempSync(path4.join(os3.tmpdir(), "mlc-jdbg-"));
+    const scriptPath = path4.join(tmpDir, "cmd.jlink");
+    try {
+      const lines = [
+        "device MSPM0G3507",
+        "si SWD",
+        `speed ${swdKhz}`,
+        "connect",
+        ...extraCommands?.jlink || [],
+        // Skip `regs` on live polls so J-Link does not force-halt a running Cortex-M0+ core
+        ...includeRegs ? ["regs"] : [],
+        ...addresses.map((a2) => `mem32 ${formatHex32(a2)}, 1`),
+        "qc"
+      ];
+      fs4.writeFileSync(scriptPath, `${lines.join("\n")}
+`, "utf8");
+      const res2 = await runQuickCommand(binary, ["-CommandFile", scriptPath], DEFAULT_CMD_TIMEOUT_MS);
+      const combined2 = `${res2.stdout}
+${res2.stderr}`.trim();
+      const parsed2 = parseJLinkMemoryOutput(combined2);
+      const fatalMatch2 = /cannot connect to target|no emulators connected|error while identifying|failed to open/i.test(
+        combined2
+      );
+      const failed2 = res2.timedOut || res2.code !== 0 || fatalMatch2;
+      const errLine2 = failed2 ? combined2.split(/\r?\n/).find((l) => /error|cannot|no emulator|timed out|failed/i.test(l)) || `J-Link exited (${res2.code})` : void 0;
+      return {
+        ok: !failed2 && Object.keys(parsed2.rawReads).length > 0,
+        ...parsed2,
+        rawOutput: combined2,
+        error: errLine2,
+        transient: failed2 && (res2.timedOut || isTransientProbeError(combined2))
+      };
+    } finally {
+      try {
+        fs4.rmSync(tmpDir, { recursive: true, force: true });
+      } catch {
+      }
+    }
+  }
+  const ocdScripts = resolveOpenOcdScriptsDir(binary);
+  if (ocdScripts.scriptsDir && !ocdScripts.targetCfgFound) {
+    return {
+      ok: false,
+      rawReads: {},
+      pc: null,
+      registers: {},
+      rawOutput: "",
+      error: `MSPM0 target config (${ocdScripts.targetCfg}) missing in ${ocdScripts.scriptsDir}.`,
+      transient: false
+    };
+  }
+  const ifaceCfg = probe === "stlink" ? "interface/stlink.cfg" : "interface/cmsis-dap.cfg";
+  const args = [
+    ...ocdScripts.scriptsDir ? ["-s", ocdScripts.scriptsDir] : [],
+    "-f",
+    ifaceCfg,
+    "-f",
+    ocdScripts.targetCfg,
+    "-c",
+    `adapter speed ${swdKhz}`,
+    "-c",
+    "init",
+    ...(extraCommands?.openocd || []).flatMap((cmd) => ["-c", cmd]),
+    // Use catch so live memory polling still succeeds non-intrusively while MCU is running
+    "-c",
+    "catch { reg pc }",
+    ...addresses.flatMap((a2) => ["-c", `catch { mdw ${formatHex32(a2)} }`]),
+    "-c",
+    "shutdown"
+  ];
+  const res = await runQuickCommand(binary, args, DEFAULT_CMD_TIMEOUT_MS);
+  const combined = `${res.stdout}
+${res.stderr}`.trim();
+  const parsed = parseOpenOcdMemoryOutput(combined);
+  const fatalMatch = /unable to open|no device found|can't find .*\.cfg|libusb_open\(\) failed/i.test(
+    combined
+  );
+  const failed = res.timedOut || res.code !== 0 && Object.keys(parsed.rawReads).length === 0 || fatalMatch;
+  const errLine = failed ? combined.split(/\r?\n/).find((l) => /error:|unable|no device|can't find|timed out|libusb/i.test(l)) || `OpenOCD exited (${res.code})` : void 0;
+  return {
+    ok: !failed && Object.keys(parsed.rawReads).length > 0,
+    ...parsed,
+    rawOutput: combined,
+    error: errLine,
+    transient: failed && (res.timedOut || isTransientProbeError(combined))
+  };
+}
+async function executeProbeReadBatch(settings2, binary, addresses, extraCommands) {
+  const first = await executeProbeReadBatchOnce(settings2, binary, addresses, extraCommands);
+  if (first.ok || !first.transient) return first;
+  await delay(180);
+  return executeProbeReadBatchOnce(settings2, binary, addresses, extraCommands);
+}
+function buildBreakpointCommands(breakpoints, targetMap) {
+  const jlink = [];
+  const openocd = [];
+  const descMap = new Map(targetMap.map((d) => [d.nodeId, d]));
+  for (const nodeId of breakpoints) {
+    const addr = descMap.get(nodeId)?.breakpointAddress;
+    if (addr !== void 0 && Number.isFinite(addr)) {
+      const hex = formatHex32(addr);
+      jlink.push(`SetBP ${hex} A`);
+      openocd.push(`catch { bp ${hex} 2 hw }`);
+    }
+  }
+  return { jlink, openocd };
+}
+async function getDebugStatus(projectId, projectDir, graph, settings2) {
+  const session = getOrCreateSession(projectId, settings2.defaultProbe);
+  const { elfExists, mapExists, symbols } = await loadProjectSymbols(projectDir, settings2);
+  const targetMap = buildDebugTargetMap(graph, symbols);
+  const probeInfo = resolveProbeBinary(settings2);
+  const readiness = buildDebugReadiness(projectDir, settings2, elfExists, mapExists);
+  return {
+    connected: session.connected,
+    probe: settings2.defaultProbe,
+    cpuState: session.cpuState,
+    pc: session.pc,
+    elfExists,
+    mapExists,
+    symbolCount: symbols.length,
+    symbols: symbols.slice(0, 200),
+    targetMap,
+    lastSnapshot: session.lastSnapshot,
+    activeBreakpoints: Array.from(session.breakpoints),
+    consecutiveErrors: session.consecutiveErrors,
+    readiness,
+    error: session.lastError,
+    missingTool: probeInfo.missingTool
+  };
+}
+async function pollDebugSnapshot(projectId, projectDir, graph, settings2) {
+  const session = getOrCreateSession(projectId, settings2.defaultProbe);
+  session.probe = settings2.defaultProbe;
+  if (session.pollInFlight && session.lastSnapshot) {
+    const { symbols } = await loadProjectSymbols(projectDir, settings2);
+    return {
+      ok: session.connected,
+      snapshot: session.lastSnapshot,
+      targetMap: buildDebugTargetMap(graph, symbols),
+      skipped: true
+    };
+  }
+  session.pollInFlight = true;
+  try {
+    return await withProjectLock(session, async () => {
+      const start = Date.now();
+      const { symbols } = await loadProjectSymbols(projectDir, settings2);
+      const targetMap = buildDebugTargetMap(graph, symbols);
+      const probeInfo = resolveProbeBinary(settings2);
+      if (!probeInfo.binary || probeInfo.error) {
+        session.connected = false;
+        session.cpuState = "DISCONNECTED";
+        session.consecutiveErrors = 0;
+        session.lastError = probeInfo.error;
+        const emptyEval = evaluateDebugSnapshot(graph, targetMap, {}, null, false);
+        const snapshot2 = {
+          timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+          connected: false,
+          probe: settings2.defaultProbe,
+          cpuState: "DISCONNECTED",
+          pc: null,
+          registers: {},
+          rawReads: {},
+          latencyMs: Date.now() - start,
+          ...emptyEval,
+          error: probeInfo.error
+        };
+        session.lastSnapshot = snapshot2;
+        return {
+          ok: false,
+          snapshot: snapshot2,
+          targetMap,
+          missingTool: probeInfo.missingTool,
+          error: probeInfo.error
+        };
+      }
+      const addresses = collectProbeAddresses(targetMap);
+      const readRes = await executeProbeReadBatch(settings2, probeInfo.binary, addresses, {
+        includeRegs: session.cpuState === "HALTED"
+      });
+      if (!readRes.ok) {
+        session.consecutiveErrors += 1;
+        session.lastError = readRes.error || "Target did not respond over SWD/JTAG.";
+        if (session.connected && session.lastSnapshot && session.consecutiveErrors < MAX_CONSECUTIVE_ERRORS) {
+          const staleSnap = {
+            ...session.lastSnapshot,
+            timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+            stale: true,
+            latencyMs: Date.now() - start,
+            error: `${session.lastError} (retry ${session.consecutiveErrors}/${MAX_CONSECUTIVE_ERRORS})`
+          };
+          session.lastSnapshot = staleSnap;
+          return { ok: false, snapshot: staleSnap, targetMap, error: staleSnap.error };
+        }
+        session.connected = false;
+        session.cpuState = "DISCONNECTED";
+        const emptyEval = evaluateDebugSnapshot(graph, targetMap, {}, null, false);
+        const snapshot2 = {
+          timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+          connected: false,
+          probe: settings2.defaultProbe,
+          cpuState: "DISCONNECTED",
+          pc: null,
+          registers: {},
+          rawReads: {},
+          latencyMs: Date.now() - start,
+          ...emptyEval,
+          error: session.lastError
+        };
+        session.lastSnapshot = snapshot2;
+        return { ok: false, snapshot: snapshot2, targetMap, error: session.lastError };
+      }
+      const dhcsr = readRes.rawReads[formatHex32(CORTEX_DEBUG_ADDR.DHCSR)];
+      const cpuState = dhcsr !== void 0 ? (dhcsr & 1 << 17) !== 0 ? "HALTED" : "RUNNING" : "UNKNOWN";
+      session.connected = true;
+      session.cpuState = cpuState;
+      session.pc = readRes.pc;
+      session.consecutiveErrors = 0;
+      session.lastError = void 0;
+      const evaluated = evaluateDebugSnapshot(graph, targetMap, readRes.rawReads, readRes.pc, true);
+      const snapshot = {
+        timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+        connected: true,
+        probe: settings2.defaultProbe,
+        cpuState,
+        pc: readRes.pc,
+        registers: readRes.registers,
+        rawReads: readRes.rawReads,
+        stale: false,
+        latencyMs: Date.now() - start,
+        ...evaluated
+      };
+      session.lastSnapshot = snapshot;
+      return { ok: true, snapshot, targetMap };
+    });
+  } finally {
+    session.pollInFlight = false;
+  }
+}
+async function connectDebugSession(projectId, projectDir, graph, settings2, emit) {
+  const session = getOrCreateSession(projectId, settings2.defaultProbe);
+  session.consecutiveErrors = 0;
+  const { elfExists, mapExists, symbols } = await loadProjectSymbols(projectDir, settings2);
+  const readiness = buildDebugReadiness(projectDir, settings2, elfExists, mapExists);
+  const targetMap = buildDebugTargetMap(graph, symbols);
+  emit(
+    makeDebugLog(
+      "info",
+      `[Debug] Attaching via ${settings2.defaultProbe} (${readiness.swdClockKhz} kHz) \xB7 ${symbols.length} symbol(s) loaded...`,
+      projectId
+    )
+  );
+  const bpCmds = buildBreakpointCommands(session.breakpoints, targetMap);
+  const probeInfo = resolveProbeBinary(settings2);
+  if (probeInfo.binary && !probeInfo.error && (bpCmds.jlink.length > 0 || bpCmds.openocd.length > 0)) {
+    await withProjectLock(session, async () => {
+      await executeProbeReadBatch(settings2, probeInfo.binary, [CORTEX_DEBUG_ADDR.DHCSR], bpCmds);
+    });
+  }
+  const res = await pollDebugSnapshot(projectId, projectDir, graph, settings2);
+  if (res.ok) {
+    emit(
+      makeDebugLog(
+        "success",
+        `[Debug] Connected (${res.snapshot.cpuState}${res.snapshot.pc !== null ? ` @ ${formatHex32(res.snapshot.pc)}` : ""}) \xB7 ${Object.keys(res.snapshot.rawReads).length} register(s)/symbol(s) read in ${res.snapshot.latencyMs ?? 0} ms.`,
+        projectId
+      )
+    );
+  } else {
+    emit(makeDebugLog("error", `[Debug] ${res.error || "Connection failed."}`, projectId));
+  }
+  return { ...res, symbolCount: symbols.length };
+}
+function disconnectDebugSession(projectId, emit) {
+  const s = sessions.get(projectId);
+  if (s) {
+    s.connected = false;
+    s.cpuState = "DISCONNECTED";
+    s.pc = null;
+    s.consecutiveErrors = 0;
+    s.lastSnapshot = null;
+    s.lastError = void 0;
+  }
+  emit(makeDebugLog("info", "[Debug] Session disconnected.", projectId));
+}
+async function toggleDebugBreakpoint(projectId, projectDir, graph, settings2, nodeId, emit) {
+  const s = getOrCreateSession(projectId, settings2.defaultProbe);
+  const adding = !s.breakpoints.has(nodeId);
+  if (adding) s.breakpoints.add(nodeId);
+  else s.breakpoints.delete(nodeId);
+  const { symbols } = await loadProjectSymbols(projectDir, settings2);
+  const targetMap = buildDebugTargetMap(graph, symbols);
+  const desc2 = targetMap.find((d) => d.nodeId === nodeId);
+  const addr = desc2?.breakpointAddress;
+  if (!s.connected || addr === void 0) {
+    const note = addr === void 0 ? "Breakpoint queued (build firmware so symbol address resolves)." : "Breakpoint queued for next SWD attach.";
+    return { activeBreakpoints: Array.from(s.breakpoints), syncedToHardware: false, note };
+  }
+  const probeInfo = resolveProbeBinary(settings2);
+  if (!probeInfo.binary || probeInfo.error) {
+    return { activeBreakpoints: Array.from(s.breakpoints), syncedToHardware: false, note: probeInfo.error };
+  }
+  const hex = formatHex32(addr);
+  const res = await withProjectLock(
+    s,
+    async () => executeProbeReadBatch(settings2, probeInfo.binary, [CORTEX_DEBUG_ADDR.DHCSR], {
+      jlink: [adding ? `SetBP ${hex} A` : `ClrBP ${hex}`],
+      openocd: [adding ? `catch { bp ${hex} 2 hw }` : `catch { rbp ${hex} }`]
+    })
+  );
+  if (emit) {
+    emit(
+      makeDebugLog(
+        res.ok ? "info" : "error",
+        res.ok ? `[Debug] Hardware breakpoint ${adding ? "set" : "cleared"} at ${hex} (${desc2?.label || nodeId}).` : `[Debug] Breakpoint sync failed at ${hex}: ${res.error}`,
+        projectId
+      )
+    );
+  }
+  return {
+    activeBreakpoints: Array.from(s.breakpoints),
+    syncedToHardware: res.ok,
+    note: res.ok ? void 0 : res.error
+  };
+}
+async function runDebugControl(projectId, projectDir, graph, settings2, req, emit) {
+  const probeInfo = resolveProbeBinary(settings2);
+  if (!probeInfo.binary || probeInfo.error) {
+    return { ok: false, snapshot: null, error: probeInfo.error };
+  }
+  const session = getOrCreateSession(projectId, settings2.defaultProbe);
+  return withProjectLock(session, async () => {
+    const start = Date.now();
+    const { symbols } = await loadProjectSymbols(projectDir, settings2);
+    const symbolMap = new Map(symbols.map((s) => [s.name, s.address]));
+    const targetMap = buildDebugTargetMap(graph, symbols);
+    const addresses = collectProbeAddresses(targetMap);
+    const jlinkCmds = [];
+    const ocdCmds = [];
+    if (req.action === "halt") {
+      jlinkCmds.push("h");
+      ocdCmds.push("halt");
+    } else if (req.action === "resume") {
+      jlinkCmds.push("g");
+      ocdCmds.push("resume");
+    } else if (req.action === "step") {
+      jlinkCmds.push("s");
+      ocdCmds.push("step");
+    } else if (req.action === "reset") {
+      jlinkCmds.push("r", "g");
+      ocdCmds.push("reset run");
+    } else if (req.action === "write_reg" || req.action === "write_sym") {
+      const addr = req.action === "write_sym" && req.symbol ? symbolMap.get(req.symbol) : req.address;
+      if (addr === void 0 || !Number.isFinite(addr)) {
+        return { ok: false, snapshot: null, error: "Target address or symbol not resolved." };
+      }
+      if (!isSafeWritableAddress(addr)) {
+        return {
+          ok: false,
+          snapshot: null,
+          error: `Write blocked for safety: ${formatHex32(addr)} is outside 4-byte-aligned MSPM0G3507 SRAM/MMIO windows.`
+        };
+      }
+      const val = (req.value ?? 0) >>> 0;
+      const addrHex = formatHex32(addr);
+      const valHex = formatHex32(val);
+      jlinkCmds.push(`w4 ${addrHex}, ${valHex}`);
+      ocdCmds.push(`catch { mww ${addrHex} ${valHex} }`);
+    }
+    const includeRegs = req.action === "halt" || req.action === "step";
+    const readRes = await executeProbeReadBatch(settings2, probeInfo.binary, addresses, {
+      jlink: jlinkCmds,
+      openocd: ocdCmds,
+      includeRegs
+    });
+    if (!readRes.ok) {
+      session.consecutiveErrors += 1;
+      session.lastError = readRes.error;
+      emit(makeDebugLog("error", `[Debug] Control '${req.action}' failed: ${readRes.error}`, projectId));
+      return { ok: false, snapshot: null, error: readRes.error };
+    }
+    const dhcsr = readRes.rawReads[formatHex32(CORTEX_DEBUG_ADDR.DHCSR)];
+    const cpuState = dhcsr !== void 0 ? (dhcsr & 1 << 17) !== 0 ? "HALTED" : "RUNNING" : "UNKNOWN";
+    session.connected = true;
+    session.cpuState = cpuState;
+    session.pc = readRes.pc;
+    session.consecutiveErrors = 0;
+    session.lastError = void 0;
+    const evaluated = evaluateDebugSnapshot(graph, targetMap, readRes.rawReads, readRes.pc, true);
+    const snapshot = {
+      timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+      connected: true,
+      probe: settings2.defaultProbe,
+      cpuState,
+      pc: readRes.pc,
+      registers: readRes.registers,
+      rawReads: readRes.rawReads,
+      stale: false,
+      latencyMs: Date.now() - start,
+      ...evaluated
+    };
+    session.lastSnapshot = snapshot;
+    emit(
+      makeDebugLog(
+        "info",
+        `[Debug] ${req.action.toUpperCase()} completed (${cpuState}, ${snapshot.latencyMs} ms).`,
+        projectId
+      )
+    );
+    return { ok: true, snapshot };
+  });
 }
 
 // server.ts
@@ -4262,7 +8137,7 @@ app.post("/api/projects", (req, res) => {
     const displayName = rawName.endsWith(".mlc") ? rawName : `${rawName}.mlc`;
     const projectDir = resolveSafeSubpath(settings2.workspaceDir, slug);
     const now = (/* @__PURE__ */ new Date()).toISOString();
-    const graph = parsed.data.empty ? { nodes: [], edges: [], viewport: { x: 24, y: 18, zoom: 1 } } : createStarterSchematic();
+    const graph = parsed.data.empty ? createBlankSchematic() : createStarterSchematic();
     const generated = generateProjectCode(displayName, graph);
     const pins = extractPinAssignments(slug, graph);
     db.insert(projects).values({
@@ -4413,6 +8288,15 @@ app.post("/api/projects/:id/build", async (req, res) => {
     }
     const sch = db.select().from(schematics).where(eq2(schematics.projectId, project.id)).get();
     if (sch) {
+      const drcStart = Date.now();
+      broadcastLog({
+        id: `drc-start-${Date.now()}`,
+        timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+        channel: "output",
+        stream: "info",
+        text: "[DRC] Running schematic design rule check...",
+        projectId: project.id
+      });
       const graph = JSON.parse(sch.graphJson);
       const drc = runSchematicDRC(graph);
       if (drc.errors.length > 0) {
@@ -4421,7 +8305,7 @@ app.post("/api/projects/:id/build", async (req, res) => {
             id: `drc-${Date.now()}-${err.id}`,
             timestamp: (/* @__PURE__ */ new Date()).toISOString(),
             channel: "output",
-            stream: "stderr",
+            stream: "error",
             text: `[DRC ERROR] ${err.message}`,
             projectId: project.id
           });
@@ -4445,12 +8329,64 @@ app.post("/api/projects/:id/build", async (req, res) => {
         });
         return;
       }
+      broadcastLog({
+        id: `drc-done-${Date.now()}`,
+        timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+        channel: "output",
+        stream: drc.warnings.length > 0 ? "warning" : "success",
+        text: `[DRC] Passed (${Date.now() - drcStart} ms) \u2014 0 errors, ${drc.warnings.length} warnings.`,
+        projectId: project.id
+      });
     }
     const settings2 = getSettingsRow();
     const result = await runCcsBuild(settings2, project.id, project.workspacePath, broadcastLog);
     res.json(result);
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : "Build execution error" });
+  }
+});
+var customCPortSchema = z.object({
+  id: z.string().min(1).max(64),
+  name: z.string().max(64),
+  type: z.enum([
+    "uint32_t",
+    "int32_t",
+    "uint16_t",
+    "int16_t",
+    "uint8_t",
+    "int8_t",
+    "float",
+    "double",
+    "bool",
+    "char",
+    "string",
+    "void_ptr",
+    "custom"
+  ]),
+  customType: z.string().max(100).optional(),
+  arrayLen: z.number().int().min(2).max(256).optional(),
+  refLabel: z.string().max(120).optional()
+});
+var checkCSyntaxSchema = z.object({
+  label: z.string().min(1).max(120),
+  inputs: z.array(customCPortSchema).max(8),
+  outputs: z.array(customCPortSchema).max(8),
+  code: z.string().max(64e3),
+  signatureOverride: z.string().min(1).max(400).optional(),
+  scopeStubs: z.array(z.string().max(300)).max(120).optional()
+});
+app.post("/api/check-c-syntax", async (req, res) => {
+  const parsed = checkCSyntaxSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid C syntax check payload" });
+    return;
+  }
+  try {
+    const settings2 = getSettingsRow();
+    const result = await checkCSyntaxWithCompiler(settings2, parsed.data);
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Syntax check failed" });
   }
 });
 app.post("/api/projects/:id/flash", async (req, res) => {
@@ -4465,6 +8401,124 @@ app.post("/api/projects/:id/flash", async (req, res) => {
     res.json(result);
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : "Flash execution error" });
+  }
+});
+var debugControlSchema = z.object({
+  action: z.enum(["halt", "resume", "step", "reset", "write_reg", "write_sym"]),
+  address: z.number().int().nonnegative().optional(),
+  symbol: z.string().min(1).max(120).optional(),
+  value: z.number().int().optional()
+});
+var debugBreakpointSchema = z.object({
+  nodeId: z.string().min(1).max(120)
+});
+function loadProjectGraph(projectId) {
+  const sch = db.select().from(schematics).where(eq2(schematics.projectId, projectId)).get();
+  return sch ? JSON.parse(sch.graphJson) : { nodes: [], edges: [], viewport: { x: 24, y: 18, zoom: 1 } };
+}
+app.get("/api/projects/:id/debug/status", async (req, res) => {
+  try {
+    const project = db.select().from(projects).where(eq2(projects.id, req.params.id)).get();
+    if (!project) {
+      res.status(404).json({ error: "Project not found" });
+      return;
+    }
+    const settings2 = getSettingsRow();
+    const graph = loadProjectGraph(project.id);
+    const status = await getDebugStatus(project.id, project.workspacePath, graph, settings2);
+    res.json(status);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Failed to load debug status" });
+  }
+});
+app.post("/api/projects/:id/debug/connect", async (req, res) => {
+  try {
+    const project = db.select().from(projects).where(eq2(projects.id, req.params.id)).get();
+    if (!project) {
+      res.status(404).json({ error: "Project not found" });
+      return;
+    }
+    const settings2 = getSettingsRow();
+    const graph = loadProjectGraph(project.id);
+    const result = await connectDebugSession(project.id, project.workspacePath, graph, settings2, broadcastLog);
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Debug connect error" });
+  }
+});
+app.post("/api/projects/:id/debug/disconnect", (req, res) => {
+  try {
+    const project = db.select().from(projects).where(eq2(projects.id, req.params.id)).get();
+    if (!project) {
+      res.status(404).json({ error: "Project not found" });
+      return;
+    }
+    disconnectDebugSession(project.id, broadcastLog);
+    res.json({ disconnected: true });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Debug disconnect error" });
+  }
+});
+app.post("/api/projects/:id/debug/poll", async (req, res) => {
+  try {
+    const project = db.select().from(projects).where(eq2(projects.id, req.params.id)).get();
+    if (!project) {
+      res.status(404).json({ error: "Project not found" });
+      return;
+    }
+    const settings2 = getSettingsRow();
+    const graph = loadProjectGraph(project.id);
+    const result = await pollDebugSnapshot(project.id, project.workspacePath, graph, settings2);
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Debug poll error" });
+  }
+});
+app.post("/api/projects/:id/debug/control", async (req, res) => {
+  const parsed = debugControlSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid debug control payload" });
+    return;
+  }
+  try {
+    const project = db.select().from(projects).where(eq2(projects.id, req.params.id)).get();
+    if (!project) {
+      res.status(404).json({ error: "Project not found" });
+      return;
+    }
+    const settings2 = getSettingsRow();
+    const graph = loadProjectGraph(project.id);
+    const result = await runDebugControl(project.id, project.workspacePath, graph, settings2, parsed.data, broadcastLog);
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Debug control error" });
+  }
+});
+app.post("/api/projects/:id/debug/breakpoints", async (req, res) => {
+  const parsed = debugBreakpointSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid breakpoint payload" });
+    return;
+  }
+  try {
+    const project = db.select().from(projects).where(eq2(projects.id, req.params.id)).get();
+    if (!project) {
+      res.status(404).json({ error: "Project not found" });
+      return;
+    }
+    const settings2 = getSettingsRow();
+    const graph = loadProjectGraph(project.id);
+    const result = await toggleDebugBreakpoint(
+      project.id,
+      project.workspacePath,
+      graph,
+      settings2,
+      parsed.data.nodeId,
+      broadcastLog
+    );
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : "Breakpoint toggle error" });
   }
 });
 function classifyFileKind(name, dir) {
@@ -4484,15 +8538,15 @@ app.get("/api/projects/:id/files", (req, res) => {
     }
     const files = [];
     const scanDir = (dirAbs, relDir) => {
-      if (!fs4.existsSync(dirAbs)) return;
-      for (const entry of fs4.readdirSync(dirAbs, { withFileTypes: true })) {
+      if (!fs5.existsSync(dirAbs)) return;
+      for (const entry of fs5.readdirSync(dirAbs, { withFileTypes: true })) {
         if (entry.isDirectory()) {
           if (relDir === "" && entry.name === "build") {
-            scanDir(path4.join(dirAbs, entry.name), "build");
+            scanDir(path5.join(dirAbs, entry.name), "build");
           }
           continue;
         }
-        const stat = fs4.statSync(path4.join(dirAbs, entry.name));
+        const stat = fs5.statSync(path5.join(dirAbs, entry.name));
         const relativePath = relDir ? `${relDir}/${entry.name}` : entry.name;
         files.push({
           name: entry.name,
@@ -4522,11 +8576,11 @@ app.get("/api/projects/:id/file", (req, res) => {
       return;
     }
     const target = resolveSafeSubpath(project.workspacePath, rel);
-    if (!fs4.existsSync(target) || !fs4.statSync(target).isFile()) {
+    if (!fs5.existsSync(target) || !fs5.statSync(target).isFile()) {
       res.status(404).json({ error: "File not found" });
       return;
     }
-    const content = fs4.readFileSync(target, "utf8");
+    const content = fs5.readFileSync(target, "utf8");
     res.json({ relativePath: rel, content });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : "Unable to read file" });
@@ -4537,11 +8591,11 @@ app.get("/api/serial/ports", (_req, res) => {
     const ports = [];
     if (process.platform === "linux" || process.platform === "darwin") {
       const devDir = "/dev";
-      if (fs4.existsSync(devDir)) {
+      if (fs5.existsSync(devDir)) {
         const pattern = process.platform === "darwin" ? /^cu\.(usb|SLAB|wch|usbmodem|usbserial)/i : /^(ttyACM|ttyUSB|ttyAMA)\d+$/;
-        for (const name of fs4.readdirSync(devDir)) {
+        for (const name of fs5.readdirSync(devDir)) {
           if (pattern.test(name)) {
-            const fullPath = path4.join(devDir, name);
+            const fullPath = path5.join(devDir, name);
             ports.push({ path: fullPath, label: fullPath });
           }
         }
@@ -4562,11 +8616,11 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path4.resolve(process.cwd(), "dist");
-    if (fs4.existsSync(distDir)) {
+    const distDir = path5.resolve(process.cwd(), "dist");
+    if (fs5.existsSync(distDir)) {
       app.use(express.static(distDir));
       app.get("*", (_req, res) => {
-        res.sendFile(path4.join(distDir, "index.html"));
+        res.sendFile(path5.join(distDir, "index.html"));
       });
     }
   }

@@ -733,7 +733,7 @@ export async function runProbeFlash(
     const scriptPath = path.join(projectDir, 'build', 'flash.jlink');
     fs.writeFileSync(
       scriptPath,
-      `device MSPM0G3507\nsi SWD\nspeed ${settings.swdClockKhz}\nloadfile "${firmwarePath}"\nr\ng\nqc\n`,
+      `device MSPM0G3507\nsi SWD\nspeed ${settings.swdClockKhz}\nconnect\nloadfile "${firmwarePath}"\nr\ng\nqc\n`,
       'utf8'
     );
     args = ['-CommandFile', scriptPath];

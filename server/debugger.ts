@@ -564,7 +564,7 @@ async function executeProbeReadBatchOnce(
   settings: SettingsRecord,
   binary: string,
   addresses: number[],
-  extraCommands?: { jlink?: string[]; openocd?: string[] }
+  extraCommands?: { jlink?: string[]; openocd?: string[]; includeRegs?: boolean }
 ): Promise<{
   ok: boolean;
   rawReads: Record<string, number>;
@@ -576,6 +576,7 @@ async function executeProbeReadBatchOnce(
 }> {
   const probe = settings.defaultProbe;
   const swdKhz = clampSwdClockKhz(settings.swdClockKhz);
+  const includeRegs = extraCommands?.includeRegs ?? true;
 
   if (probe === 'jlink') {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mlc-jdbg-'));
@@ -587,7 +588,8 @@ async function executeProbeReadBatchOnce(
         `speed ${swdKhz}`,
         'connect',
         ...(extraCommands?.jlink || []),
-        'regs',
+        // Skip `regs` on live polls so J-Link does not force-halt a running Cortex-M0+ core
+        ...(includeRegs ? ['regs'] : []),
         ...addresses.map((a) => `mem32 ${formatHex32(a)}, 1`),
         'qc',
       ];
@@ -676,7 +678,7 @@ async function executeProbeReadBatch(
   settings: SettingsRecord,
   binary: string,
   addresses: number[],
-  extraCommands?: { jlink?: string[]; openocd?: string[] }
+  extraCommands?: { jlink?: string[]; openocd?: string[]; includeRegs?: boolean }
 ) {
   const first = await executeProbeReadBatchOnce(settings, binary, addresses, extraCommands);
   if (first.ok || !first.transient) return first;
@@ -798,7 +800,9 @@ export async function pollDebugSnapshot(
       }
 
       const addresses = collectProbeAddresses(targetMap);
-      const readRes = await executeProbeReadBatch(settings, probeInfo.binary, addresses);
+      const readRes = await executeProbeReadBatch(settings, probeInfo.binary, addresses, {
+        includeRegs: session.cpuState === 'HALTED',
+      });
 
       if (!readRes.ok) {
         session.consecutiveErrors += 1;
@@ -1049,9 +1053,11 @@ export async function runDebugControl(
       ocdCmds.push(`catch { mww ${addrHex} ${valHex} }`);
     }
 
+    const includeRegs = req.action === 'halt' || req.action === 'step';
     const readRes = await executeProbeReadBatch(settings, probeInfo.binary, addresses, {
       jlink: jlinkCmds,
       openocd: ocdCmds,
+      includeRegs,
     });
 
     if (!readRes.ok) {

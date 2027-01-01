@@ -33,7 +33,7 @@ export const EXAMPLE_PRESETS: ExamplePreset[] = [
     category: 'basics',
     title: 'Blink LED (TimerG 500 ms)',
     difficulty: 'Beginner',
-    summary: 'Periodic 16-bit TIMG0 interrupt toggles PA0 LED every 500 ms with zero CPU polling.',
+    summary: 'Periodic 16-bit TIMG0 interrupt toggles PA0 LED (active-low ODIO on WeAct MSPM0G3507) every 500 ms with zero CPU polling.',
     peripherals: ['SYSPLL', 'TIMG0', 'GPIOA'],
     buildGraph: (): SchematicGraph => ({
       viewport: { x: 32, y: 32, zoom: 1 },
@@ -85,7 +85,7 @@ export const EXAMPLE_PRESETS: ExamplePreset[] = [
           peripheral: 'GPIO',
           signal: 'GPIO_OUT',
           direction: 'OUTPUT',
-          params: { pin: 'PA0', signal: 'GPIO_OUT', initialState: 'LOW', driveStrength: 'LOW', comment: 'Status LED' },
+          params: { pin: 'PA0', signal: 'GPIO_OUT', initialState: 'LOW', driveStrength: 'LOW', comment: 'Status LED (Active-Low ODIO)' },
         },
       ],
       edges: [

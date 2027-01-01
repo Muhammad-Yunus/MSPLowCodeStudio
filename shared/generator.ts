@@ -117,15 +117,18 @@ function getConnectedSources(graph: SchematicGraph, targetNodeId: string, target
 
 /**
  * Compute exact TI MSPM0G3507 SYSPLL dividers from SYSOSC (32 MHz) for target MCLK.
- * Formula: f_VCO = (32 MHz / PDIV) * (QDIV + 1), f_CLK2X = f_VCO / (RDIVCLK2X + 1)
- * With PDIV=2 (16 MHz ref) and RDIVCLK2X=1 (/2): f_CLK2X = 8 * (QDIV + 1) MHz.
+ * Hardware formula (SLAU846):
+ *   f_LOOPIN = f_SYSOSC / PDIV  = 32 MHz / 2 = 16 MHz  (in [16, 32) MHz band)
+ *   f_VCO    = f_LOOPIN * (QDIV + 1)                   (must be 80..400 MHz)
+ *   f_CLK2X  = (2 * f_VCO) / (RDIVCLK2X + 1)           (CLK2X has an internal 2x doubler)
+ * With PDIV=2 (16 MHz) and RDIVCLK2X=3 (/4): f_CLK2X = f_VCO / 2 = 8 * (QDIV + 1) MHz.
  */
-function computeSyspllConfig(targetMhz: number): { qdiv: number; actualMhz: number } {
+function computeSyspllConfig(targetMhz: number): { qdiv: number; vcoMhz: number; actualMhz: number } {
   const clamped = Math.min(80, Math.max(40, Math.round(targetMhz)));
-  if (clamped >= 76) return { qdiv: 9, actualMhz: 80 }; // 16*10 / 2 = 80 MHz
-  if (clamped >= 60) return { qdiv: 7, actualMhz: 64 }; // 16*8  / 2 = 64 MHz
-  if (clamped >= 44) return { qdiv: 5, actualMhz: 48 }; // 16*6  / 2 = 48 MHz
-  return { qdiv: 4, actualMhz: 40 };                    // 16*5  / 2 = 40 MHz
+  if (clamped >= 76) return { qdiv: 9, vcoMhz: 160, actualMhz: 80 }; // 2*160 / 4 = 80 MHz
+  if (clamped >= 60) return { qdiv: 7, vcoMhz: 128, actualMhz: 64 }; // 2*128 / 4 = 64 MHz
+  if (clamped >= 44) return { qdiv: 5, vcoMhz: 96, actualMhz: 48 };  // 2*96  / 4 = 48 MHz
+  return { qdiv: 4, vcoMhz: 80, actualMhz: 40 };                     // 2*80  / 4 = 40 MHz
 }
 
 /**
@@ -508,7 +511,7 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
   if (usePll) {
     cLines.push(`static const DL_SYSCTL_SYSPLLConfig gSYSPLLConfig = {`);
     cLines.push(`    .inputFreq              = DL_SYSCTL_SYSPLL_INPUT_FREQ_16_32_MHZ,`);
-    cLines.push(`    .rDivClk2x              = 1, /* Divide 160 MHz VCO by 2 -> 80 MHz CLK2X */`);
+    cLines.push(`    .rDivClk2x              = 3, /* f_CLK2X = (2 * ${pll.vcoMhz} MHz VCO) / (3 + 1) = ${pll.actualMhz} MHz */`);
     cLines.push(`    .rDivClk1               = 0,`);
     cLines.push(`    .rDivClk0               = 0,`);
     cLines.push(`    .enableCLK2x            = DL_SYSCTL_SYSPLL_CLK2X_ENABLE,`);
@@ -875,9 +878,11 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
         cLines.push(`    DL_TimerG_setPublisherChanID(${id}_INST, DL_TIMER_PUBLISHER_INDEX_0, 1U);`);
         cLines.push(`    DL_TimerG_enableEvent(${id}_INST, DL_TIMER_EVENT_ROUTE_1, DL_TIMER_EVENT_ZERO_EVENT);`);
       }
+      cLines.push(`    DL_TimerG_clearInterruptStatus(${id}_INST, DL_TIMERG_INTERRUPT_ZERO_EVENT);`);
       cLines.push(`    DL_TimerG_enableInterrupt(${id}_INST, DL_TIMERG_INTERRUPT_ZERO_EVENT);`);
       cLines.push(`    NVIC_EnableIRQ(${id}_INST_INT_IRQN);`);
       cLines.push(`    DL_TimerG_enableClock(${id}_INST);`);
+      cLines.push(`    DL_TimerG_startCounter(${id}_INST);`);
     }
     for (const node of pwmNodes) {
       const id = sanitizeCIdent(node.label).toUpperCase();
@@ -923,6 +928,7 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
         cLines.push(`    NVIC_EnableIRQ(${inst}_INT_IRQn);`);
       }
       cLines.push(`    ${api}_enableClock(${id}_INST);`);
+      cLines.push(`    ${api}_startCounter(${id}_INST);`);
     }
     cLines.push(`}`, ``);
   }

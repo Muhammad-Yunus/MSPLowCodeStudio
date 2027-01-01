@@ -320,11 +320,11 @@ export function buildDebugTargetMap(
         const base = MSPM0_PERIPH_BASE.SYSCTL;
         probes.push(
           {
-            key: 'sysstatus',
-            label: 'SYSSTATUS',
+            key: 'mclkcfg',
+            label: 'MCLKCFG',
             source: 'mmio',
             peripheral: 'SYSCTL',
-            registerName: 'SYSSTATUS',
+            registerName: 'MCLKCFG',
             address: (base + 0x1104) >>> 0,
             format: 'hex',
           },
@@ -335,6 +335,15 @@ export function buildDebugTargetMap(
             peripheral: 'SYSCTL',
             registerName: 'HSCLKCFG',
             address: (base + 0x110c) >>> 0,
+            format: 'hex',
+          },
+          {
+            key: 'clkstatus',
+            label: 'CLKSTATUS',
+            source: 'mmio',
+            peripheral: 'SYSCTL',
+            registerName: 'CLKSTATUS',
+            address: (base + 0x1204) >>> 0,
             format: 'hex',
           }
         );
