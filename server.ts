@@ -19,6 +19,14 @@ import {
   runSysConfigValidation,
 } from './server/toolchain.ts';
 import {
+  connectDebugSession,
+  disconnectDebugSession,
+  getDebugStatus,
+  pollDebugSnapshot,
+  runDebugControl,
+  toggleDebugBreakpoint,
+} from './server/debugger.ts';
+import {
   assertWorkspaceOutsideApp,
   ensureDir,
   removeProjectFolderSafe,
@@ -575,6 +583,130 @@ app.post('/api/projects/:id/flash', async (req, res) => {
     res.json(result);
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Flash execution error' });
+  }
+});
+
+// ---------------- Visual JTAG/SWD Debug API ----------------
+const debugControlSchema = z.object({
+  action: z.enum(['halt', 'resume', 'step', 'reset', 'write_reg', 'write_sym']),
+  address: z.number().int().nonnegative().optional(),
+  symbol: z.string().min(1).max(120).optional(),
+  value: z.number().int().optional(),
+});
+
+const debugBreakpointSchema = z.object({
+  nodeId: z.string().min(1).max(120),
+});
+
+function loadProjectGraph(projectId: string): SchematicGraph {
+  const sch = db
+    .select()
+    .from(schema.schematics)
+    .where(eq(schema.schematics.projectId, projectId))
+    .get();
+  return sch ? JSON.parse(sch.graphJson) : { nodes: [], edges: [], viewport: { x: 24, y: 18, zoom: 1 } };
+}
+
+app.get('/api/projects/:id/debug/status', async (req, res) => {
+  try {
+    const project = db.select().from(schema.projects).where(eq(schema.projects.id, req.params.id)).get();
+    if (!project) {
+      res.status(404).json({ error: 'Project not found' });
+      return;
+    }
+    const settings = getSettingsRow();
+    const graph = loadProjectGraph(project.id);
+    const status = await getDebugStatus(project.id, project.workspacePath, graph, settings);
+    res.json(status);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load debug status' });
+  }
+});
+
+app.post('/api/projects/:id/debug/connect', async (req, res) => {
+  try {
+    const project = db.select().from(schema.projects).where(eq(schema.projects.id, req.params.id)).get();
+    if (!project) {
+      res.status(404).json({ error: 'Project not found' });
+      return;
+    }
+    const settings = getSettingsRow();
+    const graph = loadProjectGraph(project.id);
+    const result = await connectDebugSession(project.id, project.workspacePath, graph, settings, broadcastLog);
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Debug connect error' });
+  }
+});
+
+app.post('/api/projects/:id/debug/disconnect', (req, res) => {
+  try {
+    const project = db.select().from(schema.projects).where(eq(schema.projects.id, req.params.id)).get();
+    if (!project) {
+      res.status(404).json({ error: 'Project not found' });
+      return;
+    }
+    disconnectDebugSession(project.id, broadcastLog);
+    res.json({ disconnected: true });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Debug disconnect error' });
+  }
+});
+
+app.post('/api/projects/:id/debug/poll', async (req, res) => {
+  try {
+    const project = db.select().from(schema.projects).where(eq(schema.projects.id, req.params.id)).get();
+    if (!project) {
+      res.status(404).json({ error: 'Project not found' });
+      return;
+    }
+    const settings = getSettingsRow();
+    const graph = loadProjectGraph(project.id);
+    const result = await pollDebugSnapshot(project.id, project.workspacePath, graph, settings);
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Debug poll error' });
+  }
+});
+
+app.post('/api/projects/:id/debug/control', async (req, res) => {
+  const parsed = debugControlSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid debug control payload' });
+    return;
+  }
+  try {
+    const project = db.select().from(schema.projects).where(eq(schema.projects.id, req.params.id)).get();
+    if (!project) {
+      res.status(404).json({ error: 'Project not found' });
+      return;
+    }
+    const settings = getSettingsRow();
+    const graph = loadProjectGraph(project.id);
+    const result = await runDebugControl(project.id, project.workspacePath, graph, settings, parsed.data, broadcastLog);
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Debug control error' });
+  }
+});
+
+app.post('/api/projects/:id/debug/breakpoints', (req, res) => {
+  const parsed = debugBreakpointSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid breakpoint payload' });
+    return;
+  }
+  try {
+    const project = db.select().from(schema.projects).where(eq(schema.projects.id, req.params.id)).get();
+    if (!project) {
+      res.status(404).json({ error: 'Project not found' });
+      return;
+    }
+    const settings = getSettingsRow();
+    const activeBreakpoints = toggleDebugBreakpoint(project.id, parsed.data.nodeId, settings.defaultProbe);
+    res.json({ activeBreakpoints });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Breakpoint toggle error' });
   }
 });
 

@@ -59,6 +59,11 @@ import {
   ToggleLeft,
   Wrench,
   Loader2,
+  Bug,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
 } from 'lucide-react';
 import {
   COMPONENT_CATALOG,
@@ -83,8 +88,11 @@ import type {
   BottomTab,
   BuildMetrics,
   ComponentCategoryId,
+  DebugControlRequest,
+  DebugSnapshot,
   InspectorTab,
   LogMessage,
+  NodeDebugDescriptor,
   ProblemEntry,
   ProjectDetail,
   ProjectSummary,
@@ -94,6 +102,7 @@ import type {
   SettingsRecord,
   ViewMode,
 } from '../shared/types.ts';
+import { buildDebugTargetMap } from '../shared/debugMap.ts';
 import { api, connectLogStream } from './lib/api.ts';
 import { SchematicCanvas } from './components/SchematicCanvas.tsx';
 import { CodePreviewPanel } from './components/CodePreviewPanel.tsx';
@@ -102,6 +111,7 @@ import { PropertiesPanel } from './components/PropertiesPanel.tsx';
 import { SettingsModal } from './components/SettingsModal.tsx';
 import { ProjectModal } from './components/ProjectModal.tsx';
 import { LiveTelemetryPanel } from './components/LiveTelemetryPanel.tsx';
+import { DebugWatchPanel } from './components/DebugWatchPanel.tsx';
 
 const MENU_ITEMS = ['File', 'Edit', 'View', 'Project', 'Hardware & Probe', 'Tools', 'Window', 'Help'] as const;
 
@@ -214,6 +224,8 @@ export default function App() {
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('board');
   const [bottomTab, setBottomTab] = useState<BottomTab>('terminal');
   const [bottomCollapsed, setBottomCollapsed] = useState(false);
+  const [catalogCollapsed, setCatalogCollapsed] = useState(false);
+  const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
 
   // Resizable panel dimensions
   const [splitRatio, setSplitRatio] = useState(0.62);
@@ -260,6 +272,18 @@ export default function App() {
     elfPath: null,
     hexPath: null,
   });
+
+  // JTAG/SWD Visual Block Debugging state (generic for all blocks & presets)
+  const [debugSnapshot, setDebugSnapshot] = useState<DebugSnapshot | null>(null);
+  const [debugConnecting, setDebugConnecting] = useState(false);
+  const [debugPolling, setDebugPolling] = useState(false);
+  const [debugPollIntervalMs, setDebugPollIntervalMs] = useState(500);
+  const [debugError, setDebugError] = useState<string | undefined>(undefined);
+  const [debugServerMap, setDebugServerMap] = useState<NodeDebugDescriptor[] | null>(null);
+  const [debugSymbolCount, setDebugSymbolCount] = useState(0);
+  const [debugElfExists, setDebugElfExists] = useState(false);
+  const [debugMapExists, setDebugMapExists] = useState(false);
+  const [debugBreakpoints, setDebugBreakpoints] = useState<Set<string>>(new Set());
 
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const centerPaneRef = useRef<HTMLDivElement>(null);
@@ -566,7 +590,7 @@ export default function App() {
     setFlashing(true);
     setBottomCollapsed(false);
     setBottomTab('terminal');
-    pushLocalLog('output', 'info', `[Flash] Initiating Load & Flash for ${activeProject.name}...`);
+    pushLocalLog('output', 'info', `[Flash] Initiating Flash for ${activeProject.name}...`);
     try {
       const res = await api.flashProject(activeProject.id);
       if (!res.success) {
@@ -584,6 +608,114 @@ export default function App() {
       pushLocalLog('terminal', 'error', err instanceof Error ? err.message : 'Flash request failed');
     } finally {
       setFlashing(false);
+    }
+  };
+
+  // Generic JTAG/SWD Visual Block Debugging handlers
+  const refreshDebugStatus = useCallback(async (projectId: string) => {
+    try {
+      const st = await api.getDebugStatus(projectId);
+      setDebugServerMap(st.targetMap);
+      setDebugSymbolCount(st.symbolCount);
+      setDebugElfExists(st.elfExists);
+      setDebugMapExists(st.mapExists);
+      setDebugBreakpoints(new Set(st.activeBreakpoints));
+      if (st.lastSnapshot) setDebugSnapshot(st.lastSnapshot);
+      if (st.error) setDebugError(st.error);
+    } catch {
+      // keep client-computed target map fallback
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeProject && (bottomTab === 'debug' || debugSnapshot?.connected)) {
+      refreshDebugStatus(activeProject.id);
+    }
+  }, [activeProject, bottomTab, debugSnapshot?.connected, refreshDebugStatus]);
+
+  const handleDebugConnect = async () => {
+    if (!activeProject || debugConnecting) return;
+    setDebugConnecting(true);
+    setDebugError(undefined);
+    setBottomTab('debug');
+    setBottomCollapsed(false);
+    try {
+      const res = await api.connectDebug(activeProject.id);
+      setDebugSnapshot(res.snapshot);
+      setDebugServerMap(res.targetMap);
+      setDebugSymbolCount(res.symbolCount);
+      if (res.ok) {
+        setDebugPolling(true);
+      } else {
+        setDebugPolling(false);
+        setDebugError(res.error || 'Target probe not connected.');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Debug connection failed';
+      setDebugError(msg);
+      setDebugPolling(false);
+      pushLocalLog('output', 'stderr', `[Debug] ${msg}`);
+    } finally {
+      setDebugConnecting(false);
+    }
+  };
+
+  const handleDebugDisconnect = async () => {
+    setDebugPolling(false);
+    if (!activeProject) return;
+    try {
+      await api.disconnectDebug(activeProject.id);
+    } catch {
+      // ignore
+    }
+    setDebugSnapshot(null);
+    setDebugError(undefined);
+  };
+
+  const handleDebugPollOnce = useCallback(async () => {
+    if (!activeProject) return;
+    try {
+      const res = await api.pollDebug(activeProject.id);
+      setDebugSnapshot(res.snapshot);
+      setDebugServerMap(res.targetMap);
+      if (!res.ok) {
+        setDebugPolling(false);
+        setDebugError(res.error || 'Target read failed.');
+      } else {
+        setDebugError(undefined);
+      }
+    } catch (err) {
+      setDebugPolling(false);
+      setDebugError(err instanceof Error ? err.message : 'Debug poll failed');
+    }
+  }, [activeProject]);
+
+  useEffect(() => {
+    if (!debugPolling || !debugSnapshot?.connected || !activeProject) return;
+    const id = setInterval(() => {
+      handleDebugPollOnce();
+    }, debugPollIntervalMs);
+    return () => clearInterval(id);
+  }, [debugPolling, debugSnapshot?.connected, activeProject, debugPollIntervalMs, handleDebugPollOnce]);
+
+  const handleDebugControl = async (req: DebugControlRequest) => {
+    if (!activeProject) return;
+    try {
+      const res = await api.controlDebug(activeProject.id, req);
+      if (res.snapshot) setDebugSnapshot(res.snapshot);
+      if (!res.ok) setDebugError(res.error || `Control '${req.action}' failed.`);
+    } catch (err) {
+      setDebugError(err instanceof Error ? err.message : 'Debug control failed');
+    }
+  };
+
+  const handleToggleBreakpoint = async (nodeId: string) => {
+    if (!activeProject) return;
+    try {
+      const res = await api.toggleDebugBreakpoint(activeProject.id, nodeId);
+      setDebugBreakpoints(new Set(res.activeBreakpoints));
+    } catch (err) {
+      pushLocalLog('output', 'stderr', `[Debug] Breakpoint error: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
@@ -641,6 +773,7 @@ export default function App() {
       try {
         await api.saveSchematic(activeProject.id, nextGraph);
         setDiskRefresh((n) => n + 1);
+        setDebugServerMap(null);
       } catch (err) {
         pushLocalLog('output', 'stderr', `Example save error: ${err instanceof Error ? err.message : String(err)}`);
       }
@@ -710,6 +843,16 @@ export default function App() {
     }).filter((cat) => !q || cat.items.length > 0);
   }, [catalogSearch]);
 
+  // Always keep generic debug target map synced with ALL blocks currently on the canvas
+  const localDebugTargetMap = useMemo(() => buildDebugTargetMap(graph), [graph]);
+  const activeDebugTargetMap = useMemo(() => {
+    if (debugServerMap && debugServerMap.length === graph.nodes.length) {
+      const ids = new Set(graph.nodes.map((n) => n.id));
+      if (debugServerMap.every((d) => ids.has(d.nodeId))) return debugServerMap;
+    }
+    return localDebugTargetMap;
+  }, [debugServerMap, graph.nodes, localDebugTargetMap]);
+
   const filteredLogs = useMemo(
     () =>
       logs.filter((l) => {
@@ -746,6 +889,8 @@ export default function App() {
       { label: 'Node (Canvas Only)', icon: <Network className="w-3.5 h-3.5 text-[#57606a]" />, action: () => setViewMode('node') },
       { label: 'Split (Canvas + Code)', icon: <Columns2 className="w-3.5 h-3.5 text-[#57606a]" />, action: () => setViewMode('split') },
       { label: 'Code Preview Only', icon: <Code2 className="w-3.5 h-3.5 text-[#57606a]" />, action: () => setViewMode('code') },
+      { label: catalogCollapsed ? 'Show Component Catalog' : 'Hide Component Catalog', icon: <PanelLeftOpen className="w-3.5 h-3.5 text-[#57606a]" />, action: () => setCatalogCollapsed((c) => !c) },
+      { label: inspectorCollapsed ? 'Show Properties / Board View' : 'Hide Properties / Board View', icon: <PanelRightOpen className="w-3.5 h-3.5 text-[#57606a]" />, action: () => setInspectorCollapsed((c) => !c) },
       { label: bottomCollapsed ? 'Show Bottom Panel' : 'Hide Bottom Panel', icon: <PanelBottom className="w-3.5 h-3.5 text-[#57606a]" />, action: () => setBottomCollapsed((c) => !c) },
     ],
     Project: [
@@ -755,9 +900,10 @@ export default function App() {
       { label: 'Manage Projects...', icon: <FolderKanban className="w-3.5 h-3.5 text-[#57606a]" />, action: () => setProjectsOpen(true) },
     ],
     'Hardware & Probe': [
-      { label: 'Load & Flash Target', icon: <ArrowDownCircle className="w-3.5 h-3.5 text-[#57606a]" />, action: handleFlash },
+      { label: 'Flash Target', icon: <ArrowDownCircle className="w-3.5 h-3.5 text-[#57606a]" />, action: handleFlash },
+      { label: 'Open Debug / Watch (SWD)', icon: <Bug className="w-3.5 h-3.5 text-[#CC0000]" />, action: () => { setBottomTab('debug'); setBottomCollapsed(false); } },
       { label: 'Configure Probe...', icon: <Settings className="w-3.5 h-3.5 text-[#57606a]" />, action: () => setSettingsOpen(true) },
-      { label: 'Board View / Pin Planner', icon: <Cpu className="w-3.5 h-3.5 text-[#57606a]" />, action: () => setInspectorTab('board') },
+      { label: 'Board View / Pin Planner', icon: <Cpu className="w-3.5 h-3.5 text-[#57606a]" />, action: () => { setInspectorCollapsed(false); setInspectorTab('board'); } },
     ],
     Tools: [
       {
@@ -789,11 +935,12 @@ export default function App() {
       },
     ],
     Window: [
-      { label: 'Focus Properties Tab', icon: <SlidersHorizontal className="w-3.5 h-3.5 text-[#57606a]" />, action: () => setInspectorTab('properties') },
-      { label: 'Focus Board View Tab', icon: <Cpu className="w-3.5 h-3.5 text-[#57606a]" />, action: () => setInspectorTab('board') },
+      { label: 'Focus Properties Tab', icon: <SlidersHorizontal className="w-3.5 h-3.5 text-[#57606a]" />, action: () => { setInspectorCollapsed(false); setInspectorTab('properties'); } },
+      { label: 'Focus Board View Tab', icon: <Cpu className="w-3.5 h-3.5 text-[#57606a]" />, action: () => { setInspectorCollapsed(false); setInspectorTab('board'); } },
       { label: 'Open Output Panel', icon: <FileText className="w-3.5 h-3.5 text-[#57606a]" />, action: () => { setBottomTab('output'); setBottomCollapsed(false); } },
       { label: 'Open Terminal', icon: <Terminal className="w-3.5 h-3.5 text-[#57606a]" />, action: () => { setBottomTab('terminal'); setBottomCollapsed(false); } },
       { label: 'Open Problems', icon: <AlertTriangle className="w-3.5 h-3.5 text-[#57606a]" />, action: () => { setBottomTab('problems'); setBottomCollapsed(false); } },
+      { label: 'Open Debug / Watch', icon: <Bug className="w-3.5 h-3.5 text-[#CC0000]" />, action: () => { setBottomTab('debug'); setBottomCollapsed(false); } },
       { label: 'Open Live Telemetry', icon: <Activity className="w-3.5 h-3.5 text-[#57606a]" />, action: () => { setBottomTab('telemetry'); setBottomCollapsed(false); } },
     ],
     Help: [
@@ -1057,8 +1204,8 @@ export default function App() {
           </button>
         </div>
 
-        {/* Right: EXACTLY 3 controls (Build | Load & Flash | Settings gear) */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Right: Build | Flash | Debug | Settings gear */}
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={handleBuild}
@@ -1075,7 +1222,27 @@ export default function App() {
             className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[12px] font-medium border border-transparent hover:border-[#CC0000] hover:bg-[#fdecec] hover:text-[#CC0000] text-[#000000] disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none whitespace-nowrap cursor-pointer"
           >
             <ArrowDownCircle className="w-3.5 h-3.5" />
-            {flashing ? 'Flashing...' : 'Load & Flash'}
+            {flashing ? 'Flashing...' : 'Flash'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (debugSnapshot?.connected) {
+                setBottomTab('debug');
+                setBottomCollapsed(false);
+              } else {
+                handleDebugConnect();
+              }
+            }}
+            title="Visual JTAG/SWD Block Debugger"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[12px] font-medium border whitespace-nowrap cursor-pointer ${
+              debugSnapshot?.connected
+                ? 'border-[#1a7f37] bg-[#dafbe1] text-[#116329]'
+                : 'border-transparent hover:border-[#CC0000] hover:bg-[#fdecec] hover:text-[#CC0000] text-[#000000]'
+            }`}
+          >
+            <Bug className="w-3.5 h-3.5" />
+            {debugConnecting ? 'Attaching...' : debugSnapshot?.connected ? 'Debug Live' : 'Debug'}
           </button>
           <button
             type="button"
@@ -1091,10 +1258,38 @@ export default function App() {
 
       {/* 3. Main IDE Workspace */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
-        {/* Left Sidebar: Component Catalog */}
+        {/* Left Sidebar: Component Catalog (collapsible with vertical label rail) */}
+        {catalogCollapsed ? (
+          <aside className="w-8 shrink-0 bg-[#f6f8fa] border-r border-[#d0d7de] flex flex-col items-center select-none">
+            <button
+              type="button"
+              onClick={() => setCatalogCollapsed(false)}
+              title="Expand Component Catalog"
+              aria-label="Expand Component Catalog"
+              className="w-full flex-1 flex flex-col items-center pt-2 pb-4 gap-3 text-[#57606a] hover:text-[#CC0000] hover:bg-[#eaeef2] cursor-pointer"
+            >
+              <PanelLeftOpen className="w-4 h-4 shrink-0" />
+              <span
+                style={{ writingMode: 'vertical-rl' }}
+                className="rotate-180 text-[11px] font-semibold tracking-wider uppercase whitespace-nowrap"
+              >
+                Component Catalog
+              </span>
+            </button>
+          </aside>
+        ) : (
         <aside className="w-[218px] shrink-0 bg-[#f6f8fa] border-r border-[#d0d7de] flex flex-col overflow-hidden">
-          <div className="px-3 py-2 border-b border-[#e8ecf0] text-[12px] font-semibold text-[#000000]">
-            Component Catalog
+          <div className="px-2.5 py-1.5 border-b border-[#e8ecf0] flex items-center justify-between gap-2">
+            <span className="text-[12px] font-semibold text-[#000000] truncate">Component Catalog</span>
+            <button
+              type="button"
+              onClick={() => setCatalogCollapsed(true)}
+              title="Collapse Component Catalog"
+              aria-label="Collapse Component Catalog"
+              className="p-1 text-[#57606a] hover:text-[#CC0000] hover:bg-[#eaeef2] cursor-pointer shrink-0"
+            >
+              <PanelLeftClose className="w-3.5 h-3.5" />
+            </button>
           </div>
           <div className="p-2 border-b border-[#e8ecf0]">
             <div className="relative">
@@ -1155,6 +1350,7 @@ export default function App() {
             })}
           </div>
         </aside>
+        )}
 
         {/* Center Pane: Node | Split | Code */}
         <div ref={centerPaneRef} className="flex-1 flex min-w-0 min-h-0 overflow-hidden">
@@ -1192,6 +1388,8 @@ export default function App() {
                   setBottomTab('telemetry');
                   setBottomCollapsed(false);
                 }}
+                debugSnapshot={debugSnapshot}
+                debugBreakpoints={debugBreakpoints}
               />
             </div>
           )}
@@ -1220,23 +1418,42 @@ export default function App() {
           )}
         </div>
 
-        {/* Draggable splitter for Right Inspector */}
+        {/* Draggable splitter & Right Sidebar: Properties / Board View (collapsible vertical rail) */}
+        {inspectorCollapsed ? (
+          <aside className="w-8 shrink-0 bg-[#f6f8fa] border-l border-[#d0d7de] flex flex-col items-center select-none">
+            <button
+              type="button"
+              onClick={() => setInspectorCollapsed(false)}
+              title="Expand Properties & Board View"
+              aria-label="Expand Properties and Board View"
+              className="w-full flex-1 flex flex-col items-center pt-2 pb-4 gap-3 text-[#57606a] hover:text-[#CC0000] hover:bg-[#eaeef2] cursor-pointer"
+            >
+              <PanelRightOpen className="w-4 h-4 shrink-0" />
+              <span
+                style={{ writingMode: 'vertical-rl' }}
+                className="rotate-180 text-[11px] font-semibold tracking-wider uppercase whitespace-nowrap"
+              >
+                Properties · Board View
+              </span>
+            </button>
+          </aside>
+        ) : (
+        <>
         <div
           onMouseDown={startInspectorResize}
           className="w-[4px] bg-[#d0d7de] hover:bg-[#CC0000] cursor-col-resize shrink-0 transition-colors"
           title="Drag to resize inspector"
         />
 
-        {/* Right Sidebar: Resizable Tabbed Inspector */}
         <aside
           style={{ width: `${inspectorWidth}px` }}
           className="shrink-0 bg-white flex flex-col overflow-hidden"
         >
-          <div className="h-9 flex border-b border-[#d0d7de] bg-[#f6f8fa] shrink-0">
+          <div className="h-9 flex items-center border-b border-[#d0d7de] bg-[#f6f8fa] shrink-0">
             <button
               type="button"
               onClick={() => setInspectorTab('properties')}
-              className={`inline-flex items-center gap-1.5 px-3 text-[12px] font-medium border-b-2 whitespace-nowrap cursor-pointer ${
+              className={`h-full inline-flex items-center gap-1.5 px-2.5 text-[12px] font-medium border-b-2 whitespace-nowrap cursor-pointer ${
                 inspectorTab === 'properties'
                   ? 'border-[#CC0000] text-[#000000] bg-white'
                   : 'border-transparent text-[#57606a] hover:text-[#000000]'
@@ -1248,14 +1465,23 @@ export default function App() {
             <button
               type="button"
               onClick={() => setInspectorTab('board')}
-              className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3 text-[12px] font-medium border-b-2 whitespace-nowrap cursor-pointer ${
+              className={`h-full flex-1 inline-flex items-center justify-center gap-1.5 px-2 text-[12px] font-medium border-b-2 whitespace-nowrap cursor-pointer min-w-0 ${
                 inspectorTab === 'board'
                   ? 'border-[#CC0000] text-[#000000] bg-white'
                   : 'border-transparent text-[#57606a] hover:text-[#000000]'
               }`}
             >
-              <Cpu className="w-3.5 h-3.5" />
-              Board View / Pin Planner
+              <Cpu className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">Board View</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setInspectorCollapsed(true)}
+              title="Collapse Properties & Board View"
+              aria-label="Collapse Properties and Board View"
+              className="h-full px-2 flex items-center justify-center border-l border-[#e8ecf0] text-[#57606a] hover:text-[#CC0000] hover:bg-[#eaeef2] cursor-pointer shrink-0"
+            >
+              <PanelRightClose className="w-3.5 h-3.5" />
             </button>
           </div>
 
@@ -1294,6 +1520,8 @@ export default function App() {
             )}
           </div>
         </aside>
+        </>
+        )}
       </div>
 
       {/* 4. Bottom Panel (Output, Terminal, Problems, Live Telemetry) */}
@@ -1348,6 +1576,21 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
+                setBottomTab('debug');
+                setBottomCollapsed(false);
+              }}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[12px] border-b-2 cursor-pointer whitespace-nowrap ${
+                bottomTab === 'debug' && !bottomCollapsed
+                  ? 'border-[#CC0000] text-[#000000] font-medium'
+                  : 'border-transparent text-[#57606a] hover:text-[#000000]'
+              }`}
+            >
+              <Bug className="w-3.5 h-3.5" />
+              Debug / Watch{debugSnapshot?.connected ? ' ●' : ''}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
                 setBottomTab('telemetry');
                 setBottomCollapsed(false);
               }}
@@ -1372,7 +1615,35 @@ export default function App() {
         </div>
 
         {!bottomCollapsed && (
-          bottomTab === 'telemetry' ? (
+          bottomTab === 'debug' ? (
+            <DebugWatchPanel
+              probe={settings?.defaultProbe || 'jlink'}
+              connected={Boolean(debugSnapshot?.connected)}
+              connecting={debugConnecting}
+              polling={debugPolling}
+              pollIntervalMs={debugPollIntervalMs}
+              targetMap={activeDebugTargetMap}
+              snapshot={debugSnapshot}
+              symbolCount={debugSymbolCount}
+              elfExists={debugElfExists}
+              mapExists={debugMapExists}
+              breakpoints={debugBreakpoints}
+              error={debugError}
+              onChangePollInterval={setDebugPollIntervalMs}
+              onTogglePolling={() => setDebugPolling((p) => !p)}
+              onConnect={handleDebugConnect}
+              onDisconnect={handleDebugDisconnect}
+              onPollOnce={handleDebugPollOnce}
+              onControl={handleDebugControl}
+              onToggleBreakpoint={handleToggleBreakpoint}
+              onSelectNode={(nodeId) => {
+                setSelectedNodeId(nodeId);
+                setSelectedEdgeId(null);
+                setInspectorCollapsed(false);
+                setInspectorTab('properties');
+              }}
+            />
+          ) : bottomTab === 'telemetry' ? (
             <LiveTelemetryPanel
               logs={filteredLogs}
               defaultPort={settings?.uartPort || ''}

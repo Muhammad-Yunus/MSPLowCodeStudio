@@ -57,3 +57,16 @@ body,
 ::-webkit-scrollbar-thumb:hover {
   background: #a4b0bc;
 }
+
+@keyframes mlc-flow-dash {
+  from {
+    stroke-dashoffset: 16;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.mlc-wire-flow {
+  animation: mlc-flow-dash 0.7s linear infinite;
+}

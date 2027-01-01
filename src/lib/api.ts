@@ -2,10 +2,14 @@ import type {
   BuildResponse,
   CDiagnostic,
   CustomCPortConfig,
+  DebugControlRequest,
+  DebugSnapshot,
+  DebugStatusResponse,
   DetectedToolchain,
   DiskFileEntry,
   FlashResponse,
   LogMessage,
+  NodeDebugDescriptor,
   PinAssignmentRecord,
   ProjectDetail,
   ProjectSummary,
@@ -68,6 +72,42 @@ export const api = {
   flashProject: (id: string) =>
     requestJson<FlashResponse>(`/api/projects/${encodeURIComponent(id)}/flash`, {
       method: 'POST',
+    }),
+  getDebugStatus: (id: string) =>
+    requestJson<DebugStatusResponse>(`/api/projects/${encodeURIComponent(id)}/debug/status`),
+  connectDebug: (id: string) =>
+    requestJson<{
+      ok: boolean;
+      snapshot: DebugSnapshot;
+      targetMap: NodeDebugDescriptor[];
+      symbolCount: number;
+      missingTool?: string;
+      error?: string;
+    }>(`/api/projects/${encodeURIComponent(id)}/debug/connect`, { method: 'POST' }),
+  disconnectDebug: (id: string) =>
+    requestJson<{ disconnected: boolean }>(`/api/projects/${encodeURIComponent(id)}/debug/disconnect`, {
+      method: 'POST',
+    }),
+  pollDebug: (id: string) =>
+    requestJson<{
+      ok: boolean;
+      snapshot: DebugSnapshot;
+      targetMap: NodeDebugDescriptor[];
+      missingTool?: string;
+      error?: string;
+    }>(`/api/projects/${encodeURIComponent(id)}/debug/poll`, { method: 'POST' }),
+  controlDebug: (id: string, payload: DebugControlRequest) =>
+    requestJson<{ ok: boolean; snapshot: DebugSnapshot | null; error?: string }>(
+      `/api/projects/${encodeURIComponent(id)}/debug/control`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  toggleDebugBreakpoint: (id: string, nodeId: string) =>
+    requestJson<{ activeBreakpoints: string[] }>(`/api/projects/${encodeURIComponent(id)}/debug/breakpoints`, {
+      method: 'POST',
+      body: JSON.stringify({ nodeId }),
     }),
   listProjectFiles: (id: string) =>
     requestJson<{ files: DiskFileEntry[] }>(`/api/projects/${encodeURIComponent(id)}/files`),

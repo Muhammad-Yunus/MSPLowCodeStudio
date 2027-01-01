@@ -1,7 +1,7 @@
 import React from 'react';
 import { DOMAIN_COLORS, getComponentDef, getNodeGeometry, snapToGrid } from '../../shared/catalog.ts';
 import { parseCustomCPorts } from '../../shared/cSyntaxCheck.ts';
-import type { BlockTheme, PortDef, SchematicNode } from '../../shared/types.ts';
+import type { BlockTheme, DebugNodeValue, PortDef, SchematicNode } from '../../shared/types.ts';
 
 interface ThemePalette {
   headerBg: string;
@@ -209,6 +209,8 @@ interface SchematicBlockProps {
   hasWarning?: boolean;
   wiringActive: boolean;
   subtitleOverride?: string;
+  debugValue?: DebugNodeValue;
+  hasBreakpoint?: boolean;
   portCompatibility?: Record<string, 'compatible' | 'incompatible' | 'source'>;
   onMouseDown: (e: React.MouseEvent, node: SchematicNode) => void;
   onPortMouseDown: (e: React.MouseEvent, node: SchematicNode, port: PortDef) => void;
@@ -222,6 +224,8 @@ export const SchematicBlockSvg: React.FC<SchematicBlockProps> = ({
   hasWarning,
   wiringActive,
   subtitleOverride,
+  debugValue,
+  hasBreakpoint,
   portCompatibility,
   onMouseDown,
   onPortMouseDown,
@@ -559,6 +563,41 @@ export const SchematicBlockSvg: React.FC<SchematicBlockProps> = ({
           </g>
         );
       })}
+
+      {/* Breakpoint indicator dot (red circle at top-left corner) */}
+      {hasBreakpoint && (
+        <g pointerEvents="none">
+          <circle cx={0} cy={0} r={5.5} fill="#cf222e" stroke="#ffffff" strokeWidth={1.5} />
+        </g>
+      )}
+
+      {/* Live JTAG/SWD Runtime Value Badge (generic for all block types) */}
+      {debugValue && debugValue.source !== 'unavailable' && (() => {
+        const badgeTxt = debugValue.secondaryText
+          ? `${debugValue.primaryText} · ${debugValue.secondaryText}`
+          : debugValue.primaryText;
+        const bw = Math.max(42, badgeTxt.length * 6.2 + 12);
+        const bx = (w - bw) / 2;
+        const by = isMinimalPin || isVref || isIsr ? -20 : -20;
+        const bg = debugValue.active ? '#1a7f37' : '#24292f';
+        const stroke = debugValue.active ? '#116329' : '#000000';
+        return (
+          <g pointerEvents="none">
+            <rect x={bx} y={by} width={bw} height={16} fill={bg} stroke={stroke} strokeWidth={1} />
+            <text
+              x={bx + bw / 2}
+              y={by + 11.2}
+              textAnchor="middle"
+              fontSize={9.5}
+              fontWeight={700}
+              fill="#ffffff"
+              fontFamily="var(--font-mono)"
+            >
+              {badgeTxt}
+            </text>
+          </g>
+        );
+      })()}
     </g>
   );
 };

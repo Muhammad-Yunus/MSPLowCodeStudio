@@ -3,6 +3,7 @@ import { MousePointer2, GitBranch, Activity, Plus, Minus, Trash2, Maximize } fro
 import { DOMAIN_COLORS, getComponentDef, getNodeGeometry, GRID_SIZE, snapToGrid } from '../../shared/catalog.ts';
 import { checkWireCompatibility } from '../../shared/drc.ts';
 import type {
+  DebugSnapshot,
   PortDef,
   SchematicEdge,
   SchematicGraph,
@@ -34,6 +35,8 @@ interface SchematicCanvasProps {
   onDropComponent: (type: string, x: number, y: number) => void;
   onWireRejected: (message: string) => void;
   onProbeInspect: (target: { kind: 'node' | 'edge'; label: string; info: string }) => void;
+  debugSnapshot?: DebugSnapshot | null;
+  debugBreakpoints?: Set<string>;
 }
 
 function pointsToSvgString(pts: { x: number; y: number }[]): string {
@@ -57,6 +60,8 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
   onDropComponent,
   onWireRejected,
   onProbeInspect,
+  debugSnapshot,
+  debugBreakpoints,
 }) => {
   const [wireToast, setWireToast] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -598,8 +603,10 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
                             headerText: isSel ? '#CC0000' : '#0550ae',
                             badge: 'WHILE (1)',
                           };
-              const headerText = `${palette.badge} · ${region.label}`;
+              const regionDbg = debugSnapshot?.connected ? debugSnapshot.regionStates[region.id] : undefined;
+              const headerText = `${palette.badge} · ${region.label}${regionDbg?.badgeText ? ` [${regionDbg.badgeText}]` : ''}`;
               const headerW = Math.min(geom.width, Math.max(132, headerText.length * 6.8 + 20));
+              const regionActive = Boolean(regionDbg?.active);
               return (
                 <g key={region.id} transform={`translate(${snapToGrid(region.x)}, ${snapToGrid(region.y)})`}>
                   {/* Translucent frame body (pointerEvents=none so inner blocks & wires stay directly clickable) */}
@@ -609,9 +616,9 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
                     width={geom.width}
                     height={geom.height}
                     fill={palette.fill}
-                    stroke={palette.border}
-                    strokeWidth={isSel ? 2 : 1.5}
-                    strokeDasharray="6 4"
+                    stroke={regionActive ? '#1a7f37' : palette.border}
+                    strokeWidth={isSel || regionActive ? 2.2 : 1.5}
+                    strokeDasharray={regionActive ? undefined : '6 4'}
                     pointerEvents="none"
                   />
                   {/* Clickable dashed outline ring */}
@@ -685,7 +692,16 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
             const isSel = selectedEdgeId === edge.id;
             const isErr = errorEdgeIds.has(edge.id);
             const isWarn = warningEdgeIds.has(edge.id);
-            const strokeColor = isErr ? '#cf222e' : isSel ? '#CC0000' : isWarn ? '#9a6700' : color;
+            const edgeDbg = debugSnapshot?.connected ? debugSnapshot.edgeStates[edge.id] : undefined;
+            const isFlowing = Boolean(edgeDbg?.active);
+            const strokeColor = isErr ? '#cf222e' : isSel ? '#CC0000' : isFlowing ? '#1a7f37' : isWarn ? '#9a6700' : color;
+            const midIdx = Math.floor(pts.length / 2);
+            const midPt = pts.length >= 2
+              ? {
+                  x: (pts[Math.max(0, midIdx - 1)].x + pts[midIdx].x) / 2,
+                  y: (pts[Math.max(0, midIdx - 1)].y + pts[midIdx].y) / 2,
+                }
+              : null;
             return (
               <g
                 key={edge.id}
@@ -695,7 +711,7 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
                     onProbeInspect({
                       kind: 'edge',
                       label: `${edge.sourceNodeId}.${edge.sourcePortId} → ${edge.targetNodeId}.${edge.targetPortId}`,
-                      info: `Signal Domain: ${edge.domain.toUpperCase()}${isErr ? ' · DRC ERROR' : isWarn ? ' · DRC WARNING' : ' · DRC OK'}`,
+                      info: `Signal Domain: ${edge.domain.toUpperCase()}${edgeDbg?.label ? ` · Live: ${edgeDbg.label}` : ''}${isErr ? ' · DRC ERROR' : isWarn ? ' · DRC WARNING' : ' · DRC OK'}`,
                     });
                     return;
                   }
@@ -716,11 +732,48 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
                   points={pointsToSvgString(pts)}
                   fill="none"
                   stroke={strokeColor}
-                  strokeWidth={isErr || isSel ? 2.4 : 1.6}
-                  strokeDasharray={isWarn && !isErr ? '5 3' : undefined}
+                  strokeWidth={isErr || isSel ? 2.4 : isFlowing ? 2.1 : 1.6}
+                  strokeDasharray={isWarn && !isErr && !isFlowing ? '5 3' : undefined}
                   strokeLinejoin="miter"
                   strokeLinecap="square"
                 />
+                {isFlowing && (
+                  <polyline
+                    points={pointsToSvgString(pts)}
+                    fill="none"
+                    stroke="#86efac"
+                    strokeWidth={1.6}
+                    strokeDasharray="6 10"
+                    strokeLinejoin="miter"
+                    strokeLinecap="square"
+                    className="mlc-wire-flow"
+                    pointerEvents="none"
+                  />
+                )}
+                {edgeDbg?.label && midPt && (
+                  <g pointerEvents="none">
+                    <rect
+                      x={midPt.x - Math.max(18, edgeDbg.label.length * 3 + 4)}
+                      y={midPt.y - 8}
+                      width={Math.max(36, edgeDbg.label.length * 6 + 8)}
+                      height={14}
+                      fill={isFlowing ? '#dafbe1' : '#f6f8fa'}
+                      stroke={isFlowing ? '#1a7f37' : '#8c959f'}
+                      strokeWidth={0.9}
+                    />
+                    <text
+                      x={midPt.x}
+                      y={midPt.y + 2.5}
+                      textAnchor="middle"
+                      fontSize={8.5}
+                      fontWeight={700}
+                      fontFamily="var(--font-mono)"
+                      fill={isFlowing ? '#116329' : '#24292f'}
+                    >
+                      {edgeDbg.label}
+                    </text>
+                  </g>
+                )}
               </g>
             );
           })}
@@ -799,6 +852,8 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
                 hasWarning={warningNodeIds.has(node.id)}
                 wiringActive={Boolean(wireDraft) || tool === 'wire'}
                 subtitleOverride={callTargetLabel}
+                debugValue={debugSnapshot?.connected ? debugSnapshot.nodeValues[node.id] : undefined}
+                hasBreakpoint={Boolean(debugBreakpoints?.has(node.id))}
                 portCompatibility={portCompatibility}
                 onMouseDown={handleNodeMouseDown}
                 onPortMouseDown={handlePortMouseDown}

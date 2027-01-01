@@ -10,7 +10,7 @@ export type SchematicTool = 'select' | 'wire' | 'probe';
 
 export type InspectorTab = 'properties' | 'board';
 
-export type BottomTab = 'output' | 'terminal' | 'problems' | 'telemetry';
+export type BottomTab = 'output' | 'terminal' | 'problems' | 'telemetry' | 'debug';
 
 export type ComponentCategoryId =
   | 'pins'
@@ -320,3 +320,126 @@ export interface FlashResponse {
   rawOutput: string;
   missingTool?: string;
 }
+
+export type DebugCpuState = 'DISCONNECTED' | 'RUNNING' | 'HALTED' | 'UNKNOWN';
+
+export type DebugValueFormat =
+  | 'bool'
+  | 'dec'
+  | 'hex'
+  | 'pct'
+  | 'volt'
+  | 'float'
+  | 'ms'
+  | 'hz'
+  | 'flags';
+
+export interface DebugProbeDef {
+  key: string;
+  label: string;
+  source: 'mmio' | 'symbol' | 'derived';
+  peripheral?: string;
+  registerName?: string;
+  address?: number;
+  symbol?: string;
+  bitShift?: number;
+  bitMask?: number;
+  scale?: number;
+  unit?: string;
+  format: DebugValueFormat;
+  writable?: boolean;
+  byteWidth?: 1 | 2 | 4;
+}
+
+export interface NodeDebugDescriptor {
+  nodeId: string;
+  label: string;
+  type: string;
+  category: ComponentCategoryId;
+  probes: DebugProbeDef[];
+  breakpointSymbol?: string;
+  breakpointAddress?: number;
+}
+
+export interface DebugNodeValue {
+  nodeId: string;
+  label: string;
+  type: string;
+  primaryText: string;
+  secondaryText?: string;
+  rawValue: number | null;
+  active: boolean;
+  level: number; // 0..1 normalized signal intensity for visual glow/flow
+  source: 'hardware' | 'derived' | 'unavailable';
+  details: {
+    key: string;
+    label: string;
+    text: string;
+    addressHex?: string;
+    symbol?: string;
+    writable?: boolean;
+    rawValue: number | null;
+  }[];
+  breakpointAddress?: number;
+  breakpointSymbol?: string;
+}
+
+export interface DebugEdgeState {
+  edgeId: string;
+  active: boolean;
+  level: number; // 0..1
+  label: string;
+}
+
+export interface DebugRegionState {
+  nodeId: string;
+  label: string;
+  regionKind: string;
+  active: boolean;
+  badgeText: string;
+}
+
+export interface DebugSnapshot {
+  timestamp: string;
+  connected: boolean;
+  probe: ProbeType;
+  cpuState: DebugCpuState;
+  pc: number | null;
+  registers: Record<string, number>;
+  nodeValues: Record<string, DebugNodeValue>;
+  edgeStates: Record<string, DebugEdgeState>;
+  regionStates: Record<string, DebugRegionState>;
+  rawReads: Record<string, number>;
+  error?: string;
+}
+
+export interface DebugSymbolEntry {
+  name: string;
+  address: number;
+  size: number;
+  section?: string;
+}
+
+export interface DebugStatusResponse {
+  connected: boolean;
+  probe: ProbeType;
+  cpuState: DebugCpuState;
+  pc: number | null;
+  elfExists: boolean;
+  mapExists: boolean;
+  symbolCount: number;
+  symbols: DebugSymbolEntry[];
+  targetMap: NodeDebugDescriptor[];
+  lastSnapshot: DebugSnapshot | null;
+  activeBreakpoints: string[]; // nodeIds
+  error?: string;
+  missingTool?: string;
+}
+
+export interface DebugControlRequest {
+  action: 'halt' | 'resume' | 'step' | 'reset' | 'write_reg' | 'write_sym';
+  address?: number;
+  symbol?: string;
+  value?: number;
+}
+
