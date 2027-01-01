@@ -951,12 +951,16 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
       for (const t of taskNodes) {
         const tid = sanitizeCIdent(t.label);
         const p = Math.max(1, Number(t.params.periodMs ?? 10));
-        cLines.push(`    if ((g_systick_ms % ${p}U) == 0U) { g_${tid}_due = true; }`);
+        cLines.push(`    if ((g_systick_ms % ${p}U) == 0U) {`);
+        cLines.push(`        g_${tid}_due = true;`);
+        cLines.push(`    }`);
       }
       for (const reg of periodicRegions) {
         const rid = sanitizeCIdent(reg.label);
         const p = Math.max(1, Number(reg.params.periodMs ?? 1000));
-        cLines.push(`    if ((g_systick_ms % ${p}U) == 0U) { g_${rid}_due = true; }`);
+        cLines.push(`    if ((g_systick_ms % ${p}U) == 0U) {`);
+        cLines.push(`        g_${rid}_due = true;`);
+        cLines.push(`    }`);
       }
       cLines.push(`}`, ``);
     }
@@ -969,7 +973,9 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
     for (const reg of periodicRegions) {
       const rid = sanitizeCIdent(reg.label);
       const p = Math.max(1, Number(reg.params.periodMs ?? 1000));
-      cLines.push(`    if ((g_systick_ms % ${p}U) == 0U) { g_${rid}_due = true; }`);
+      cLines.push(`    if ((g_systick_ms % ${p}U) == 0U) {`);
+      cLines.push(`        g_${rid}_due = true;`);
+      cLines.push(`    }`);
     }
     cLines.push(`}`, ``);
   }
@@ -1629,7 +1635,11 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
     const expr = buildBoolExpr(src);
     if (expr) {
       wireLoopLines.push(`        /* Wire: ${src.label} -> ${outPin.label} */`);
-      wireLoopLines.push(`        if (${expr}) { DL_GPIO_setPins(${pid}_PORT, ${pid}_PIN); } else { DL_GPIO_clearPins(${pid}_PORT, ${pid}_PIN); }`);
+      wireLoopLines.push(`        if (${expr}) {`);
+      wireLoopLines.push(`            DL_GPIO_setPins(${pid}_PORT, ${pid}_PIN);`);
+      wireLoopLines.push(`        } else {`);
+      wireLoopLines.push(`            DL_GPIO_clearPins(${pid}_PORT, ${pid}_PIN);`);
+      wireLoopLines.push(`        }`);
     }
   }
   for (const sreg of statRegNodes) {
@@ -1847,9 +1857,17 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
           const pApi = String(dst.params.instance || 'TIMA0').toUpperCase().startsWith('TIMG') ? 'DL_TimerG' : 'DL_TimerA';
           const ccEnum = dst.params.ccChannel === 'CC1' ? 'DL_TIMER_CC_1_INDEX' : 'DL_TIMER_CC_0_INDEX';
           outLines.push(`${innerIndent}/* Wire sink: ${custom.label}.${out.name} -> ${dst.label}.en (duty 0..100%) */`);
-          outLines.push(
-            `${innerIndent}{ uint32_t _duty = (uint32_t)(${outVar}); if (_duty > 100U) { _duty = 100U; } ${pApi}_setCaptureCompareValue(${pId}_INST, (${pId}_PERIOD_COUNTS * _duty) / 100U, ${ccEnum}); }`
-          );
+          outLines.push(`${innerIndent}{`);
+          outLines.push(`${innerIndent}    uint32_t _duty = (uint32_t)(${outVar});`);
+          outLines.push(`${innerIndent}    if (_duty > 100U) {`);
+          outLines.push(`${innerIndent}        _duty = 100U;`);
+          outLines.push(`${innerIndent}    }`);
+          outLines.push(`${innerIndent}    ${pApi}_setCaptureCompareValue(`);
+          outLines.push(`${innerIndent}        ${pId}_INST,`);
+          outLines.push(`${innerIndent}        (${pId}_PERIOD_COUNTS * _duty) / 100U,`);
+          outLines.push(`${innerIndent}        ${ccEnum}`);
+          outLines.push(`${innerIndent}    );`);
+          outLines.push(`${innerIndent}}`);
           propagated = true;
         } else if (dst.type === 'stat_reg' && !outInfo.isString && !outInfo.isVoidPtr && !outInfo.isCustom && !isArray) {
           const sid = sanitizeCIdent(dst.label);
@@ -1861,9 +1879,11 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
           const pid = sanitizeCIdent(dst.label).toUpperCase();
           if (!body.includes(`${pid}_PIN`)) {
             outLines.push(`${innerIndent}/* Wire sink: ${custom.label}.${out.name} -> ${dst.label}.in */`);
-            outLines.push(
-              `${innerIndent}if (${outVar}) { DL_GPIO_setPins(${pid}_PORT, ${pid}_PIN); } else { DL_GPIO_clearPins(${pid}_PORT, ${pid}_PIN); }`
-            );
+            outLines.push(`${innerIndent}if (${outVar}) {`);
+            outLines.push(`${innerIndent}    DL_GPIO_setPins(${pid}_PORT, ${pid}_PIN);`);
+            outLines.push(`${innerIndent}} else {`);
+            outLines.push(`${innerIndent}    DL_GPIO_clearPins(${pid}_PORT, ${pid}_PIN);`);
+            outLines.push(`${innerIndent}}`);
             propagated = true;
           }
         }
@@ -2014,12 +2034,14 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
     ...subLoopFuncDecls,
     `int main(void) {`,
     `    SYSCFG_DL_init();`,
-    ``,
   ];
   // Only software-start ADCs that are NOT triggered by a TimerG hardware event
-  for (const adc of adcNodes) {
-    const isHwTrig = getConnectedSources(graph, adc.id, 'soc').some((s) => s.type === 'timer_g');
-    if (!isHwTrig) {
+  const swStartAdcs = adcNodes.filter(
+    (adc) => !getConnectedSources(graph, adc.id, 'soc').some((s) => s.type === 'timer_g')
+  );
+  if (swStartAdcs.length > 0) {
+    mainLines.push(``);
+    for (const adc of swStartAdcs) {
       const adcId = sanitizeCIdent(adc.label).toUpperCase();
       mainLines.push(`    DL_ADC12_startConversion(${adcId}_INST);`);
     }

@@ -3970,12 +3970,16 @@ function generateProjectCode(projectName, graph) {
       for (const t of taskNodes) {
         const tid = sanitizeCIdent(t.label);
         const p = Math.max(1, Number(t.params.periodMs ?? 10));
-        cLines.push(`    if ((g_systick_ms % ${p}U) == 0U) { g_${tid}_due = true; }`);
+        cLines.push(`    if ((g_systick_ms % ${p}U) == 0U) {`);
+        cLines.push(`        g_${tid}_due = true;`);
+        cLines.push(`    }`);
       }
       for (const reg of periodicRegions) {
         const rid = sanitizeCIdent(reg.label);
         const p = Math.max(1, Number(reg.params.periodMs ?? 1e3));
-        cLines.push(`    if ((g_systick_ms % ${p}U) == 0U) { g_${rid}_due = true; }`);
+        cLines.push(`    if ((g_systick_ms % ${p}U) == 0U) {`);
+        cLines.push(`        g_${rid}_due = true;`);
+        cLines.push(`    }`);
       }
       cLines.push(`}`, ``);
     }
@@ -3988,7 +3992,9 @@ function generateProjectCode(projectName, graph) {
     for (const reg of periodicRegions) {
       const rid = sanitizeCIdent(reg.label);
       const p = Math.max(1, Number(reg.params.periodMs ?? 1e3));
-      cLines.push(`    if ((g_systick_ms % ${p}U) == 0U) { g_${rid}_due = true; }`);
+      cLines.push(`    if ((g_systick_ms % ${p}U) == 0U) {`);
+      cLines.push(`        g_${rid}_due = true;`);
+      cLines.push(`    }`);
     }
     cLines.push(`}`, ``);
   }
@@ -4576,7 +4582,11 @@ function generateProjectCode(projectName, graph) {
     const expr = buildBoolExpr(src);
     if (expr) {
       wireLoopLines.push(`        /* Wire: ${src.label} -> ${outPin.label} */`);
-      wireLoopLines.push(`        if (${expr}) { DL_GPIO_setPins(${pid}_PORT, ${pid}_PIN); } else { DL_GPIO_clearPins(${pid}_PORT, ${pid}_PIN); }`);
+      wireLoopLines.push(`        if (${expr}) {`);
+      wireLoopLines.push(`            DL_GPIO_setPins(${pid}_PORT, ${pid}_PIN);`);
+      wireLoopLines.push(`        } else {`);
+      wireLoopLines.push(`            DL_GPIO_clearPins(${pid}_PORT, ${pid}_PIN);`);
+      wireLoopLines.push(`        }`);
     }
   }
   for (const sreg of statRegNodes) {
@@ -4775,9 +4785,17 @@ function generateProjectCode(projectName, graph) {
           const pApi = String(dst.params.instance || "TIMA0").toUpperCase().startsWith("TIMG") ? "DL_TimerG" : "DL_TimerA";
           const ccEnum = dst.params.ccChannel === "CC1" ? "DL_TIMER_CC_1_INDEX" : "DL_TIMER_CC_0_INDEX";
           outLines.push(`${innerIndent}/* Wire sink: ${custom.label}.${out.name} -> ${dst.label}.en (duty 0..100%) */`);
-          outLines.push(
-            `${innerIndent}{ uint32_t _duty = (uint32_t)(${outVar}); if (_duty > 100U) { _duty = 100U; } ${pApi}_setCaptureCompareValue(${pId}_INST, (${pId}_PERIOD_COUNTS * _duty) / 100U, ${ccEnum}); }`
-          );
+          outLines.push(`${innerIndent}{`);
+          outLines.push(`${innerIndent}    uint32_t _duty = (uint32_t)(${outVar});`);
+          outLines.push(`${innerIndent}    if (_duty > 100U) {`);
+          outLines.push(`${innerIndent}        _duty = 100U;`);
+          outLines.push(`${innerIndent}    }`);
+          outLines.push(`${innerIndent}    ${pApi}_setCaptureCompareValue(`);
+          outLines.push(`${innerIndent}        ${pId}_INST,`);
+          outLines.push(`${innerIndent}        (${pId}_PERIOD_COUNTS * _duty) / 100U,`);
+          outLines.push(`${innerIndent}        ${ccEnum}`);
+          outLines.push(`${innerIndent}    );`);
+          outLines.push(`${innerIndent}}`);
           propagated = true;
         } else if (dst.type === "stat_reg" && !outInfo.isString && !outInfo.isVoidPtr && !outInfo.isCustom && !isArray) {
           const sid = sanitizeCIdent(dst.label);
@@ -4789,9 +4807,11 @@ function generateProjectCode(projectName, graph) {
           const pid = sanitizeCIdent(dst.label).toUpperCase();
           if (!body.includes(`${pid}_PIN`)) {
             outLines.push(`${innerIndent}/* Wire sink: ${custom.label}.${out.name} -> ${dst.label}.in */`);
-            outLines.push(
-              `${innerIndent}if (${outVar}) { DL_GPIO_setPins(${pid}_PORT, ${pid}_PIN); } else { DL_GPIO_clearPins(${pid}_PORT, ${pid}_PIN); }`
-            );
+            outLines.push(`${innerIndent}if (${outVar}) {`);
+            outLines.push(`${innerIndent}    DL_GPIO_setPins(${pid}_PORT, ${pid}_PIN);`);
+            outLines.push(`${innerIndent}} else {`);
+            outLines.push(`${innerIndent}    DL_GPIO_clearPins(${pid}_PORT, ${pid}_PIN);`);
+            outLines.push(`${innerIndent}}`);
             propagated = true;
           }
         }
@@ -4929,12 +4949,14 @@ function generateProjectCode(projectName, graph) {
     ...customCFuncDecls,
     ...subLoopFuncDecls,
     `int main(void) {`,
-    `    SYSCFG_DL_init();`,
-    ``
+    `    SYSCFG_DL_init();`
   ];
-  for (const adc of adcNodes) {
-    const isHwTrig = getConnectedSources(graph, adc.id, "soc").some((s) => s.type === "timer_g");
-    if (!isHwTrig) {
+  const swStartAdcs = adcNodes.filter(
+    (adc) => !getConnectedSources(graph, adc.id, "soc").some((s) => s.type === "timer_g")
+  );
+  if (swStartAdcs.length > 0) {
+    mainLines.push(``);
+    for (const adc of swStartAdcs) {
       const adcId = sanitizeCIdent(adc.label).toUpperCase();
       mainLines.push(`    DL_ADC12_startConversion(${adcId}_INST);`);
     }
@@ -5599,22 +5621,60 @@ function resolveSysconfigFromSettings(settings2) {
   }
   return detectToolchain().sysconfigPath;
 }
+function quoteCmdArg(arg) {
+  const safe = String(arg).replace(/"/g, '""');
+  return `"${safe}"`;
+}
+function detectFlashOutputError(probe, output) {
+  const patterns = probe === "jlink" ? [
+    /error occurred:\s*.+/i,
+    /could not connect to the target device/i,
+    /cannot connect to target/i,
+    /no emulators connected/i,
+    /failed to open/i,
+    /could not read cpuid/i,
+    /downloading failed|verification failed|programming failed/i,
+    /target voltage too low|vtarget\s*=\s*0\.0/i,
+    /unknown device|unsupported device/i
+  ] : probe === "openocd" || probe === "cmsis_dap" || probe === "stlink" ? [
+    /\*\*\s*(?:Programming|Verify)\s+Failed\s*\*\*/i,
+    /unable to open|no device found|can't find .*\.cfg|libusb_open\(\) failed/i,
+    /\bError:\s*.+/i
+  ] : probe === "xds110" ? [/\bError:\s*.+/i, /failed to connect|target is held in reset/i] : [/\berror\b/i];
+  const lines = output.split(/\r?\n/);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    if (patterns.some((re) => re.test(trimmed))) return trimmed;
+  }
+  return null;
+}
 async function runProcess(command, args, cwd, projectId, emit) {
   emit(makeLog("terminal", "command", `$ ${command} ${args.join(" ")}`, projectId));
+  const isWinBatch = os2.platform() === "win32" && /\.(bat|cmd)$/i.test(command);
+  const spawnCmd = isWinBatch ? process.env.COMSPEC || "cmd.exe" : command;
+  const spawnArgs = isWinBatch ? ["/d", "/s", "/c", `"${[command, ...args].map(quoteCmdArg).join(" ")}"`] : args;
   return new Promise((resolve) => {
     let stdout = "";
     let stderr = "";
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
     let child;
     try {
-      child = spawn(command, args, {
+      child = spawn(spawnCmd, spawnArgs, {
         cwd,
         shell: false,
-        windowsHide: true
+        windowsHide: true,
+        windowsVerbatimArguments: isWinBatch
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       emit(makeLog("terminal", "error", message, projectId));
-      resolve({ code: -1, stdout: "", stderr: message });
+      finish({ code: -1, stdout: "", stderr: message });
       return;
     }
     child.stdout.on("data", (chunk) => {
@@ -5637,10 +5697,10 @@ async function runProcess(command, args, cwd, projectId, emit) {
     child.on("error", (err) => {
       stderr += err.message;
       emit(makeLog("terminal", "error", `Process launch error: ${err.message}`, projectId));
-      resolve({ code: -1, stdout, stderr });
+      finish({ code: -1, stdout, stderr });
     });
     child.on("close", (code) => {
-      resolve({ code: code ?? -1, stdout, stderr });
+      finish({ code: code ?? -1, stdout, stderr });
     });
   });
 }
@@ -5707,7 +5767,8 @@ async function runSysConfigValidation(settings2, projectId, projectDir, emit) {
       missingTool: "sysconfig_cli"
     };
   }
-  const args = ["-d", MCU_INFO.partNumber, "-o", path3.join(projectDir, "build"), syscfgPath];
+  const syscfgDevice = MCU_INFO.partNumber.replace(/SRHB$/i, "");
+  const args = ["-d", syscfgDevice, "--compiler", "ticlang", "-o", path3.join(projectDir, "build"), syscfgPath];
   if (settings2.sdkPath && fs3.existsSync(settings2.sdkPath)) {
     const productJson = path3.join(settings2.sdkPath, ".metadata", "product.json");
     if (fs3.existsSync(productJson)) {
@@ -5720,6 +5781,15 @@ ${res.stderr}`.trim();
   const parsed = parseCompilerProblems(combined);
   const conflicts = parsed.filter((p) => p.severity === "error");
   const warnings = parsed.filter((p) => p.severity === "warning");
+  if (res.code !== 0 && conflicts.length === 0) {
+    conflicts.push({
+      id: "syscfg-exec-failed",
+      severity: "error",
+      source: "sysconfig",
+      file: "project.syscfg",
+      message: combined || `SysConfig CLI exited with code ${res.code}.`
+    });
+  }
   return {
     success: res.code === 0 && conflicts.length === 0,
     invokedCli: true,
@@ -5938,12 +6008,11 @@ async function runProbeFlash(settings2, projectId, projectDir, emit) {
       emit(makeLog("output", "error", `[1/2] Failed: ${msg}`, projectId));
       return { success: false, probe, command: "JLinkExe", rawOutput: msg, missingTool: "JLinkExe" };
     }
+    const swdKhz = Math.min(12e3, Math.max(100, Math.round(Number(settings2.swdClockKhz) || 4e3)));
     const scriptPath = path3.join(projectDir, "build", "flash.jlink");
     fs3.writeFileSync(
       scriptPath,
-      `device MSPM0G3507
-si SWD
-speed ${settings2.swdClockKhz}
+      `ExitOnError 1
 connect
 loadfile "${firmwarePath}"
 r
@@ -5952,7 +6021,18 @@ qc
 `,
       "utf8"
     );
-    args = ["-CommandFile", scriptPath];
+    args = [
+      "-Device",
+      "MSPM0G3507",
+      "-If",
+      "SWD",
+      "-Speed",
+      String(swdKhz),
+      "-ExitOnError",
+      "1",
+      "-CommandFile",
+      scriptPath
+    ];
   } else if (probe === "openocd" || probe === "cmsis_dap" || probe === "stlink") {
     binary = settings2.openocdPath || detected.openocdPath;
     if (!binary) {
@@ -6000,23 +6080,78 @@ qc
   emit(makeLog("output", "stdout", `  firmware : ${path3.basename(firmwarePath)} (${fwSize.toLocaleString()} bytes)`, projectId));
   emit(makeLog("output", "success", `[1/2] Probe & firmware ready (${formatDuration(Date.now() - flashStart)}).`, projectId));
   const step2Start = Date.now();
-  emit(makeLog("output", "info", `[2/2] Flashing target ${MCU_INFO.partNumber} via ${probe} (${settings2.swdClockKhz} kHz)...`, projectId));
-  const res = await runProcess(binary, args, projectDir, projectId, emit);
-  const flashOk = res.code === 0;
+  const swdKhzDisplay = Math.min(12e3, Math.max(100, Math.round(Number(settings2.swdClockKhz) || 4e3)));
+  emit(makeLog("output", "info", `[2/2] Flashing target ${MCU_INFO.partNumber} via ${probe} (${swdKhzDisplay} kHz)...`, projectId));
+  let res = await runProcess(binary, args, projectDir, projectId, emit);
+  let combined = `${res.stdout}
+${res.stderr}`.trim();
+  let outputError = detectFlashOutputError(probe, combined);
+  let flashOk = res.code === 0 && !outputError;
+  let usedArgs = args;
+  if (!flashOk && probe === "jlink" && /could not connect|cannot connect|cpuid|ahb rom|could not find core/i.test(combined)) {
+    const retrySpeed = Math.min(swdKhzDisplay, 100);
+    const retryScriptPath = path3.join(projectDir, "build", "flash_retry.jlink");
+    fs3.writeFileSync(
+      retryScriptPath,
+      `ExitOnError 1
+rsettype 0
+loadfile "${firmwarePath}"
+r
+g
+qc
+`,
+      "utf8"
+    );
+    usedArgs = [
+      "-Device",
+      "MSPM0G3507",
+      "-If",
+      "SWD",
+      "-Speed",
+      String(retrySpeed),
+      "-ExitOnError",
+      "1",
+      "-CommandFile",
+      retryScriptPath
+    ];
+    emit(
+      makeLog(
+        "output",
+        "warning",
+        `[2/2] SWD attach failed at ${swdKhzDisplay} kHz \u2014 retrying with rsettype 0 (NORMAL) at ${retrySpeed} kHz...`,
+        projectId
+      )
+    );
+    res = await runProcess(binary, usedArgs, projectDir, projectId, emit);
+    combined = `${res.stdout}
+${res.stderr}`.trim();
+    outputError = detectFlashOutputError(probe, combined);
+    flashOk = res.code === 0 && !outputError;
+  }
+  const failDetail = outputError ? ` \u2014 ${outputError}` : "";
   emit(
     makeLog(
       "output",
       flashOk ? "success" : "error",
-      flashOk ? `[2/2] Flash succeeded via ${probe} (${formatDuration(Date.now() - step2Start)}).` : `[2/2] Flash failed via ${probe} (exit=${res.code}, ${formatDuration(Date.now() - step2Start)}).`,
+      flashOk ? `[2/2] Flash succeeded via ${probe} (${formatDuration(Date.now() - step2Start)}).` : `[2/2] Flash failed via ${probe} (exit=${res.code}, ${formatDuration(Date.now() - step2Start)})${failDetail}`,
       projectId
     )
   );
+  if (!flashOk && probe === "jlink" && /could not connect|cannot connect|cpuid|ahb rom|vtarget|sector is locked/i.test(combined)) {
+    emit(
+      makeLog(
+        "output",
+        "warning",
+        "Hint: Check SWDIO/SWCLK/nRST/GND & 3.3V power, set SWD Clock to 100 kHz, or power-cycle / hold BSL (PA18) while resetting. Do NOT run bare `erase` in J-Link (0x41C00000 is protected NONMAIN); use `loadfile` directly or `erase 0x00000000 0x0001FFFF`.",
+        projectId
+      )
+    );
+  }
   return {
     success: flashOk,
     probe,
-    command: `${binary} ${args.join(" ")}`,
-    rawOutput: `${res.stdout}
-${res.stderr}`.trim()
+    command: `${binary} ${usedArgs.join(" ")}`,
+    rawOutput: combined
   };
 }
 async function checkCSyntaxWithCompiler(settings2, payload) {
@@ -7550,10 +7685,8 @@ async function executeProbeReadBatchOnce(settings2, binary, addresses, extraComm
     const scriptPath = path4.join(tmpDir, "cmd.jlink");
     try {
       const lines = [
-        "device MSPM0G3507",
-        "si SWD",
-        `speed ${swdKhz}`,
-        "connect",
+        "ExitOnError 1",
+        ...extraCommands?.resetTypeNormal ? ["rsettype 0"] : ["connect"],
         ...extraCommands?.jlink || [],
         // Skip `regs` on live polls so J-Link does not force-halt a running Cortex-M0+ core
         ...includeRegs ? ["regs"] : [],
@@ -7562,21 +7695,36 @@ async function executeProbeReadBatchOnce(settings2, binary, addresses, extraComm
       ];
       fs4.writeFileSync(scriptPath, `${lines.join("\n")}
 `, "utf8");
-      const res2 = await runQuickCommand(binary, ["-CommandFile", scriptPath], DEFAULT_CMD_TIMEOUT_MS);
+      const res2 = await runQuickCommand(
+        binary,
+        [
+          "-Device",
+          "MSPM0G3507",
+          "-If",
+          "SWD",
+          "-Speed",
+          String(extraCommands?.speedOverrideKhz ?? swdKhz),
+          "-ExitOnError",
+          "1",
+          "-CommandFile",
+          scriptPath
+        ],
+        DEFAULT_CMD_TIMEOUT_MS
+      );
       const combined2 = `${res2.stdout}
 ${res2.stderr}`.trim();
       const parsed2 = parseJLinkMemoryOutput(combined2);
-      const fatalMatch2 = /cannot connect to target|no emulators connected|error while identifying|failed to open/i.test(
+      const fatalMatch2 = /error occurred:|could not connect to the target device|cannot connect to target|no emulators connected|error while identifying|failed to open|could not read cpuid|could not read ahb rom|could not find core/i.test(
         combined2
       );
       const failed2 = res2.timedOut || res2.code !== 0 || fatalMatch2;
-      const errLine2 = failed2 ? combined2.split(/\r?\n/).find((l) => /error|cannot|no emulator|timed out|failed/i.test(l)) || `J-Link exited (${res2.code})` : void 0;
+      const errLine2 = failed2 ? combined2.split(/\r?\n/).find((l) => /error|cannot|could not|no emulator|timed out|failed/i.test(l)) || `J-Link exited (${res2.code})` : void 0;
       return {
         ok: !failed2 && Object.keys(parsed2.rawReads).length > 0,
         ...parsed2,
         rawOutput: combined2,
         error: errLine2,
-        transient: failed2 && (res2.timedOut || isTransientProbeError(combined2))
+        transient: failed2 && (res2.timedOut || /cpuid|ahb rom|could not find core|could not connect/i.test(combined2) || isTransientProbeError(combined2))
       };
     } finally {
       try {
@@ -7637,7 +7785,17 @@ async function executeProbeReadBatch(settings2, binary, addresses, extraCommands
   const first = await executeProbeReadBatchOnce(settings2, binary, addresses, extraCommands);
   if (first.ok || !first.transient) return first;
   await delay(180);
-  return executeProbeReadBatchOnce(settings2, binary, addresses, extraCommands);
+  const attachDrop = settings2.defaultProbe === "jlink" && /cpuid|ahb rom|could not find core|could not connect/i.test(first.rawOutput);
+  return executeProbeReadBatchOnce(
+    settings2,
+    binary,
+    addresses,
+    attachDrop ? {
+      ...extraCommands,
+      resetTypeNormal: true,
+      speedOverrideKhz: Math.min(clampSwdClockKhz(settings2.swdClockKhz), 100)
+    } : extraCommands
+  );
 }
 function buildBreakpointCommands(breakpoints, targetMap) {
   const jlink = [];
