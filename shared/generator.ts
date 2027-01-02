@@ -266,7 +266,7 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
     ``,
     `#define CPUCLK_FREQ                            (${mclkHz}U)`,
     `#define BUSCLK_FREQ                            (${busClkHz}U)`,
-    `#define POWER_STARTUP_DELAY                    (16U)`,
+    `#define POWER_STARTUP_DELAY                    (32U)`,
     ``
   );
 
@@ -372,13 +372,18 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
     const inst = String(node.params.instance || 'UART0');
     const baud = Math.max(1200, Number(node.params.baudRate ?? 115200));
     const divFloat = busClkHz / (16 * baud);
-    const ibrd = Math.floor(divFloat);
-    const fbrd = Math.round((divFloat - ibrd) * 64);
+    let ibrd = Math.floor(divFloat);
+    let fbrd = Math.round((divFloat - ibrd) * 64);
+    if (fbrd >= 64) {
+      ibrd += 1;
+      fbrd = 0;
+    }
     hLines.push(`#define ${id}_INST                     (${inst})`);
     hLines.push(`#define ${id}_BAUD_RATE                (${baud}U)`);
     hLines.push(`#define ${id}_IBRD_VAL                 (${ibrd}U)`);
     hLines.push(`#define ${id}_FBRD_VAL                 (${fbrd}U)`);
     hLines.push(`#define ${id}_INST_INT_IRQN            (${inst}_INT_IRQn)`);
+    hLines.push(`extern volatile uint32_t g_${id}_tx_count;`);
     hLines.push(``);
   }
 
@@ -545,6 +550,10 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
     }
     cLines.push(``);
   }
+  for (const u of uartNodes) {
+    cLines.push(`volatile uint32_t g_${sanitizeCIdent(u.label).toUpperCase()}_tx_count = 0U;`);
+  }
+  if (uartNodes.length > 0) cLines.push(``);
 
   // Master init
   cLines.push(`void SYSCFG_DL_init(void) {`);
@@ -633,7 +642,6 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
           cLines.push(`    DL_GPIO_initPeripheralInputFunction(${id}_IOMUX, ${id}_IOMUX_FUNC);`);
         } else {
           cLines.push(`    DL_GPIO_initPeripheralOutputFunction(${id}_IOMUX, ${id}_IOMUX_FUNC);`);
-          cLines.push(`    DL_GPIO_enableOutput(${id}_PORT, ${id}_PIN);`);
         }
       } else if (node.type === 'pin_uart_rx' || node.type === 'pin_mcan_rx') {
         cLines.push(`    DL_GPIO_initPeripheralInputFunction(${id}_IOMUX, ${id}_IOMUX_FUNC);`);
@@ -1128,6 +1136,7 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
         cLines.push(`    DL_UART_Main_enableInterrupt(${id}_INST, DL_UART_MAIN_INTERRUPT_RX);`);
         cLines.push(`    NVIC_EnableIRQ(${id}_INST_INT_IRQN);`);
       }
+      cLines.push(`    DL_UART_Main_enableFIFOs(${id}_INST);`);
       cLines.push(`    DL_UART_Main_enable(${id}_INST);`);
     }
     cLines.push(`}`, ``);
@@ -1669,6 +1678,14 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
     const body = String(custom.params.code || '').replace(/\r\n/g, '\n');
 
     customCFuncDecls.push(`/* Function Block: ${custom.label} */`);
+    customCFuncDecls.push(`volatile uint32_t g_${fnId}_runs = 0U;`);
+    for (const out of outputs) {
+      const outInfo = resolveCustomPortCType(out);
+      if (outInfo.isString) {
+        const gVar = `g_${fnId}_${sanitizeCFuncName(out.name)}`;
+        customCFuncDecls.push(`char ${gVar}[${outInfo.bufLen}] = {0};`);
+      }
+    }
     customCFuncDecls.push(`${sig} {`);
     for (const inp of inputs) {
       if (!new RegExp(`\\b${inp.name}\\b`).test(body)) {
@@ -1687,7 +1704,10 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
     customCFuncDecls.push(``);
 
     for (const out of outputs) {
-      customCOutputExprs.set(`${custom.id}:${out.id}`, `${fnId}_${sanitizeCFuncName(out.name)}`);
+      const outName = sanitizeCFuncName(out.name);
+      const outInfo = resolveCustomPortCType(out);
+      const varName = outInfo.isString ? `g_${fnId}_${outName}` : `${fnId}_${outName}`;
+      customCOutputExprs.set(`${custom.id}:${out.id}`, varName);
     }
   }
 
@@ -1775,11 +1795,11 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
       }
     }
     for (const out of outputs) {
-      const outVar = `${fnId}_${sanitizeCFuncName(out.name)}`;
+      const outName = sanitizeCFuncName(out.name);
+      const outVar = `${fnId}_${outName}`;
       const outInfo = resolveCustomPortCType(out);
       if (outInfo.isString) {
-        outLines.push(`${innerIndent}char ${outVar}[${outInfo.bufLen}] = {0};`);
-        callArgs.push(outVar);
+        callArgs.push(`g_${fnId}_${outName}`);
       } else if (outInfo.isVoidPtr) {
         if (out.arrayLen && out.arrayLen > 1) {
           outLines.push(`${innerIndent}void *${outVar}[${outInfo.bufLen}] = {0};`);
@@ -1808,11 +1828,13 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
       }
     }
     outLines.push(`${innerIndent}${fnId}_fn(${callArgs.join(', ')});`);
+    outLines.push(`${innerIndent}g_${fnId}_runs++;`);
 
     // Active wire-driven peripheral sink propagation (skip only if user code already drives the same peripheral directly)
     for (const out of outputs) {
-      const outVar = `${fnId}_${sanitizeCFuncName(out.name)}`;
+      const outName = sanitizeCFuncName(out.name);
       const outInfo = resolveCustomPortCType(out);
+      const outVar = outInfo.isString ? `g_${fnId}_${outName}` : `${fnId}_${outName}`;
       const isArray = Boolean(out.arrayLen && out.arrayLen > 1);
       const dstEdges = graph.edges.filter((e) => e.sourceNodeId === custom.id && e.sourcePortId === out.id);
       let propagated = false;
@@ -1827,13 +1849,27 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
           if (outInfo.isString) {
             outLines.push(`${innerIndent}/* Wire sink: ${custom.label}.${out.name} -> ${dst.label}.data (string) */`);
             outLines.push(`${innerIndent}for (uint32_t _i = 0U; _i < ${outInfo.bufLen}U && ${outVar}[_i] != '\\0'; _i++) {`);
-            outLines.push(`${innerIndent}    DL_UART_Main_transmitDataBlocking(${uId}_INST, (uint8_t)${outVar}[_i]);`);
+            outLines.push(`${innerIndent}    uint32_t _tx_wait = 0U;`);
+            outLines.push(`${innerIndent}    while (DL_UART_Main_isTXFIFOFull(${uId}_INST) && (_tx_wait < 500000U)) {`);
+            outLines.push(`${innerIndent}        _tx_wait++;`);
+            outLines.push(`${innerIndent}    }`);
+            outLines.push(`${innerIndent}    if (_tx_wait < 500000U) {`);
+            outLines.push(`${innerIndent}        DL_UART_Main_transmitData(${uId}_INST, (uint8_t)${outVar}[_i]);`);
+            outLines.push(`${innerIndent}        g_${uId}_tx_count++;`);
+            outLines.push(`${innerIndent}    }`);
             outLines.push(`${innerIndent}}`);
             propagated = true;
           } else if (!outInfo.isVoidPtr && !outInfo.isCustom && isArray) {
             outLines.push(`${innerIndent}/* Wire sink: ${custom.label}.${out.name} -> ${dst.label}.data (array) */`);
             outLines.push(`${innerIndent}for (uint32_t _i = 0U; _i < ${outInfo.bufLen}U; _i++) {`);
-            outLines.push(`${innerIndent}    DL_UART_Main_transmitDataBlocking(${uId}_INST, (uint8_t)${outVar}[_i]);`);
+            outLines.push(`${innerIndent}    uint32_t _tx_wait = 0U;`);
+            outLines.push(`${innerIndent}    while (DL_UART_Main_isTXFIFOFull(${uId}_INST) && (_tx_wait < 500000U)) {`);
+            outLines.push(`${innerIndent}        _tx_wait++;`);
+            outLines.push(`${innerIndent}    }`);
+            outLines.push(`${innerIndent}    if (_tx_wait < 500000U) {`);
+            outLines.push(`${innerIndent}        DL_UART_Main_transmitData(${uId}_INST, (uint8_t)${outVar}[_i]);`);
+            outLines.push(`${innerIndent}        g_${uId}_tx_count++;`);
+            outLines.push(`${innerIndent}    }`);
             outLines.push(`${innerIndent}}`);
             propagated = true;
           } else if (!outInfo.isVoidPtr && !outInfo.isCustom) {
@@ -1842,7 +1878,16 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
               out.type === 'uint8_t' || out.type === 'char'
                 ? `(uint8_t)${outVar}`
                 : `(uint8_t)((uint32_t)${outVar} & 0xFFU)`;
-            outLines.push(`${innerIndent}DL_UART_Main_transmitDataBlocking(${uId}_INST, ${castExpr});`);
+            outLines.push(`${innerIndent}{`);
+            outLines.push(`${innerIndent}    uint32_t _tx_wait = 0U;`);
+            outLines.push(`${innerIndent}    while (DL_UART_Main_isTXFIFOFull(${uId}_INST) && (_tx_wait < 500000U)) {`);
+            outLines.push(`${innerIndent}        _tx_wait++;`);
+            outLines.push(`${innerIndent}    }`);
+            outLines.push(`${innerIndent}    if (_tx_wait < 500000U) {`);
+            outLines.push(`${innerIndent}        DL_UART_Main_transmitData(${uId}_INST, ${castExpr});`);
+            outLines.push(`${innerIndent}        g_${uId}_tx_count++;`);
+            outLines.push(`${innerIndent}    }`);
+            outLines.push(`${innerIndent}}`);
             propagated = true;
           }
         } else if (dst.type === 'dac12' && de.targetPortId === 'data' && !outInfo.isString && !outInfo.isVoidPtr && !outInfo.isCustom && !isArray) {

@@ -1,5 +1,5 @@
-import { getComponentDef, getNodeExecutionRegion } from './catalog.ts';
-import { sanitizeCFuncName } from './cSyntaxCheck.ts';
+import { getComponentDef } from './catalog.ts';
+import { parseCustomCPorts, sanitizeCFuncName } from './cSyntaxCheck.ts';
 import { getPinMuxInfo } from './pinmux.ts';
 import type {
   DebugEdgeState,
@@ -611,14 +611,33 @@ export function buildDebugTargetMap(
 
       case 'uart': {
         const { inst, base } = getInstanceBase(node, 'UART0');
+        const txCountSym = `g_${id.toUpperCase()}_tx_count`;
         probes.push(
+          {
+            key: 'tx_count',
+            label: 'TX bytes',
+            source: 'symbol',
+            symbol: txCountSym,
+            address: resolveSymAddr(symbolMap, txCountSym),
+            format: 'dec',
+            unit: 'B',
+          },
           {
             key: 'stat',
             label: 'STAT',
             source: 'mmio',
             peripheral: inst,
             registerName: 'STAT',
-            address: (base + 0x1118) >>> 0,
+            address: (base + 0x1108) >>> 0,
+            format: 'hex',
+          },
+          {
+            key: 'ctl0',
+            label: 'CTL0',
+            source: 'mmio',
+            peripheral: inst,
+            registerName: 'CTL0',
+            address: (base + 0x1100) >>> 0,
             format: 'hex',
           },
           {
@@ -791,16 +810,37 @@ export function buildDebugTargetMap(
       case 'custom_c': {
         const fnId = sanitizeCFuncName(node.label);
         breakpointSymbol = `${fnId}_fn`;
-        const region = getNodeExecutionRegion(graph, node);
-        if (region && region.params.regionKind === 'periodic') {
-          const dueSym = `g_${sanitizeCIdent(region.label)}_due`;
+        const { outputs } = parseCustomCPorts(node.params);
+        const runsSym = `g_${fnId}_runs`;
+        const runsAddr = resolveSymAddr(symbolMap, runsSym);
+
+        for (const out of outputs) {
+          if (String(out.type).toLowerCase() === 'string' || String(out.type).toLowerCase() === 'char*') {
+            const outName = sanitizeCFuncName(out.name);
+            const bufSym = `g_${fnId}_${outName}`;
+            const bufAddr = resolveSymAddr(symbolMap, bufSym);
+            if (bufAddr !== undefined) {
+              probes.push({
+                key: `out_${outName}`,
+                label: `${out.name}[0..3]`,
+                source: 'symbol',
+                symbol: bufSym,
+                address: bufAddr,
+                format: 'ascii4',
+              });
+            }
+          }
+        }
+
+        if (runsAddr !== undefined) {
           probes.push({
-            key: 'region_due',
-            label: dueSym,
+            key: 'runs',
+            label: 'Runs',
             source: 'symbol',
-            symbol: dueSym,
-            address: resolveSymAddr(symbolMap, dueSym),
-            format: 'bool',
+            symbol: runsSym,
+            address: runsAddr,
+            format: 'dec',
+            unit: '×',
           });
         } else {
           probes.push({
@@ -919,6 +959,16 @@ function formatProbeValue(probe: DebugProbeDef, raw: number, context?: { loadVal
     case 'float': {
       const f = uint32ToFloat(raw);
       return Number.isFinite(f) ? f.toFixed(2) : 'NaN';
+    }
+    case 'ascii4': {
+      const u = raw >>> 0;
+      let s = '';
+      for (let i = 0; i < 4; i++) {
+        const b = (u >>> (i * 8)) & 0xff;
+        if (b === 0) break;
+        s += b >= 0x20 && b <= 0x7e ? String.fromCharCode(b) : '.';
+      }
+      return s.length > 0 ? `"${s}…"` : '""';
     }
     default:
       return `0x${(shifted >>> 0).toString(16).toUpperCase()}`;

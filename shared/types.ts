@@ -332,7 +332,8 @@ export type DebugValueFormat =
   | 'float'
   | 'ms'
   | 'hz'
-  | 'flags';
+  | 'flags'
+  | 'ascii4';
 
 export interface DebugProbeDef {
   key: string;
