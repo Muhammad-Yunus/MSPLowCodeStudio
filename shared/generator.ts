@@ -773,7 +773,7 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
       cLines.push(`    DL_ADC12_enablePower(${id}_INST);`);
       cLines.push(`    delay_cycles(POWER_STARTUP_DELAY);`);
       cLines.push(`    DL_ADC12_setClockConfig(${id}_INST, (DL_ADC12_ClockConfig *) &clk_${id});`);
-      cLines.push(`    DL_ADC12_initSingleSampleMode(${id}_INST, ${repeatModeEnum}, DL_ADC12_SAMPLING_SOURCE_AUTO, ${trigSrcEnum}, ${resEnum}, DL_ADC12_SAMP_CONV_DATA_FORMAT_UNSIGNED);`);
+      cLines.push(`    DL_ADC12_initSingleSample(${id}_INST, ${repeatModeEnum}, DL_ADC12_SAMPLING_SOURCE_AUTO, ${trigSrcEnum}, ${resEnum}, DL_ADC12_SAMP_CONV_DATA_FORMAT_UNSIGNED);`);
       if (isHwTriggered) {
         cLines.push(`    DL_ADC12_setSubscriberChanID(${id}_INST, 1U);`);
       }
@@ -781,7 +781,7 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
         cLines.push(`    DL_ADC12_configHwAverage(${id}_INST, DL_ADC12_HW_AVG_NUM_ACC_${avg}, DL_ADC12_HW_AVG_DEN_DIV_BY_${avg});`);
       }
       cLines.push(`    DL_ADC12_setSampleTime0(${id}_INST, ${Math.max(1, Math.round(Number(node.params.sampleTimeNs ?? 500) / 250))}U);`);
-      cLines.push(`    DL_ADC12_configConversionMem(${id}_INST, ${id}_ADCMEM_CH0, ${id}_INPUT_CHAN, ${vrefSel}, DL_ADC12_SAMPLE_TIMER_SOURCE_SCOMP0, ${avgEnum}, DL_ADC12_BURN_OUT_SOURCE_DISABLED, DL_ADC12_TRIGGER_MODE_AUTO_NEXT, DL_ADC12_WINDOWS_COMP_MODE_DISABLE);`);
+      cLines.push(`    DL_ADC12_configConversionMem(${id}_INST, ${id}_ADCMEM_CH0, ${id}_INPUT_CHAN, ${vrefSel}, DL_ADC12_SAMPLE_TIMER_SOURCE_SCOMP0, ${avgEnum}, DL_ADC12_BURN_OUT_SOURCE_DISABLED, DL_ADC12_TRIGGER_MODE_AUTO_NEXT, DL_ADC12_WINDOWS_COMP_MODE_DISABLED);`);
       if (node.params.enableIrq !== false) {
         cLines.push(`    DL_ADC12_clearInterruptStatus(${id}_INST, DL_ADC12_INTERRUPT_MEM0_RESULT_LOADED);`);
         cLines.push(`    DL_ADC12_enableInterrupt(${id}_INST, DL_ADC12_INTERRUPT_MEM0_RESULT_LOADED);`);
@@ -2123,28 +2123,25 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
     ` * DRC:     ${drc.errors.length} error(s), ${drc.warnings.length} warning(s)`,
     ` */`,
     `const SYSCTL = scripting.addModule("/ti/driverlib/SYSCTL");`,
-    `SYSCTL.clockTreeEn = true;`,
     `SYSCTL.forceDefaultClkConfig = true;`,
     `SYSCTL.MCLKSource = "${usePll ? 'HSCLK' : 'SYSOSC'}";`,
     ...(usePll ? [`SYSCTL.HSCLKSource = "SYSPLLCLK2X";`] : []),
     ``,
   ];
-  if (pinNodes.length > 0) {
+  const syscfgGpioPins = pinNodes.filter(
+    (p) => p.type === 'pin_digital_in' || p.type === 'pin_digital_out'
+  );
+  if (syscfgGpioPins.length > 0) {
     sysLines.push(`const GPIO = scripting.addModule("/ti/driverlib/GPIO", {}, false);`);
-    pinNodes.forEach((p, idx) => {
+    syscfgGpioPins.forEach((p, idx) => {
+      const pName = sanitizeCIdent(p.label);
       const pin = String(p.pin || p.params.pin || 'PA0').toUpperCase();
-      const sig = String(p.signal || p.params.signal || '').toUpperCase();
       const dioNum = getPinMuxInfo(pin)?.dioNum ?? 0;
-      const isInputPin =
-        p.type === 'pin_analog_in' ||
-        p.type === 'pin_digital_in' ||
-        p.type === 'pin_uart_rx' ||
-        p.type === 'pin_mcan_rx' ||
-        (p.type === 'pin_spi' && sig.includes('POCI'));
+      const isInputPin = p.type === 'pin_digital_in';
       sysLines.push(`const GPIO${idx + 1} = GPIO.addInstance();`);
-      sysLines.push(`GPIO${idx + 1}.$name = "${sanitizeCIdent(p.label)}";`);
+      sysLines.push(`GPIO${idx + 1}.$name = "${pName}";`);
       sysLines.push(`GPIO${idx + 1}.associatedPins.create(1);`);
-      sysLines.push(`GPIO${idx + 1}.associatedPins[0].$name = "PIN_0";`);
+      sysLines.push(`GPIO${idx + 1}.associatedPins[0].$name = "${pName}_PIN";`);
       sysLines.push(`GPIO${idx + 1}.associatedPins[0].assignedPort = "PORTA";`);
       sysLines.push(`GPIO${idx + 1}.associatedPins[0].assignedPin = "${dioNum}";`);
       sysLines.push(`GPIO${idx + 1}.associatedPins[0].direction = "${isInputPin ? 'INPUT' : 'OUTPUT'}";`);

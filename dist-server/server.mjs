@@ -3374,7 +3374,7 @@ function generateProjectCode(projectName, graph) {
     ``,
     `#define CPUCLK_FREQ                            (${mclkHz}U)`,
     `#define BUSCLK_FREQ                            (${busClkHz}U)`,
-    `#define POWER_STARTUP_DELAY                    (16U)`,
+    `#define POWER_STARTUP_DELAY                    (32U)`,
     ``
   );
   for (const node of pinNodes) {
@@ -3467,13 +3467,18 @@ function generateProjectCode(projectName, graph) {
     const inst = String(node.params.instance || "UART0");
     const baud = Math.max(1200, Number(node.params.baudRate ?? 115200));
     const divFloat = busClkHz / (16 * baud);
-    const ibrd = Math.floor(divFloat);
-    const fbrd = Math.round((divFloat - ibrd) * 64);
+    let ibrd = Math.floor(divFloat);
+    let fbrd = Math.round((divFloat - ibrd) * 64);
+    if (fbrd >= 64) {
+      ibrd += 1;
+      fbrd = 0;
+    }
     hLines.push(`#define ${id}_INST                     (${inst})`);
     hLines.push(`#define ${id}_BAUD_RATE                (${baud}U)`);
     hLines.push(`#define ${id}_IBRD_VAL                 (${ibrd}U)`);
     hLines.push(`#define ${id}_FBRD_VAL                 (${fbrd}U)`);
     hLines.push(`#define ${id}_INST_INT_IRQN            (${inst}_INT_IRQn)`);
+    hLines.push(`extern volatile uint32_t g_${id}_tx_count;`);
     hLines.push(``);
   }
   for (const node of i2cNodes) {
@@ -3616,6 +3621,10 @@ function generateProjectCode(projectName, graph) {
     }
     cLines.push(``);
   }
+  for (const u of uartNodes) {
+    cLines.push(`volatile uint32_t g_${sanitizeCIdent(u.label).toUpperCase()}_tx_count = 0U;`);
+  }
+  if (uartNodes.length > 0) cLines.push(``);
   cLines.push(`void SYSCFG_DL_init(void) {`);
   cLines.push(`    SYSCFG_DL_SYSCTL_init();`);
   if (pinNodes.length > 0) cLines.push(`    SYSCFG_DL_GPIO_init();`);
@@ -3686,7 +3695,6 @@ function generateProjectCode(projectName, graph) {
           cLines.push(`    DL_GPIO_initPeripheralInputFunction(${id}_IOMUX, ${id}_IOMUX_FUNC);`);
         } else {
           cLines.push(`    DL_GPIO_initPeripheralOutputFunction(${id}_IOMUX, ${id}_IOMUX_FUNC);`);
-          cLines.push(`    DL_GPIO_enableOutput(${id}_PORT, ${id}_PIN);`);
         }
       } else if (node.type === "pin_uart_rx" || node.type === "pin_mcan_rx") {
         cLines.push(`    DL_GPIO_initPeripheralInputFunction(${id}_IOMUX, ${id}_IOMUX_FUNC);`);
@@ -3802,7 +3810,7 @@ function generateProjectCode(projectName, graph) {
       cLines.push(`    DL_ADC12_enablePower(${id}_INST);`);
       cLines.push(`    delay_cycles(POWER_STARTUP_DELAY);`);
       cLines.push(`    DL_ADC12_setClockConfig(${id}_INST, (DL_ADC12_ClockConfig *) &clk_${id});`);
-      cLines.push(`    DL_ADC12_initSingleSampleMode(${id}_INST, ${repeatModeEnum}, DL_ADC12_SAMPLING_SOURCE_AUTO, ${trigSrcEnum}, ${resEnum}, DL_ADC12_SAMP_CONV_DATA_FORMAT_UNSIGNED);`);
+      cLines.push(`    DL_ADC12_initSingleSample(${id}_INST, ${repeatModeEnum}, DL_ADC12_SAMPLING_SOURCE_AUTO, ${trigSrcEnum}, ${resEnum}, DL_ADC12_SAMP_CONV_DATA_FORMAT_UNSIGNED);`);
       if (isHwTriggered) {
         cLines.push(`    DL_ADC12_setSubscriberChanID(${id}_INST, 1U);`);
       }
@@ -3810,7 +3818,7 @@ function generateProjectCode(projectName, graph) {
         cLines.push(`    DL_ADC12_configHwAverage(${id}_INST, DL_ADC12_HW_AVG_NUM_ACC_${avg}, DL_ADC12_HW_AVG_DEN_DIV_BY_${avg});`);
       }
       cLines.push(`    DL_ADC12_setSampleTime0(${id}_INST, ${Math.max(1, Math.round(Number(node.params.sampleTimeNs ?? 500) / 250))}U);`);
-      cLines.push(`    DL_ADC12_configConversionMem(${id}_INST, ${id}_ADCMEM_CH0, ${id}_INPUT_CHAN, ${vrefSel}, DL_ADC12_SAMPLE_TIMER_SOURCE_SCOMP0, ${avgEnum}, DL_ADC12_BURN_OUT_SOURCE_DISABLED, DL_ADC12_TRIGGER_MODE_AUTO_NEXT, DL_ADC12_WINDOWS_COMP_MODE_DISABLE);`);
+      cLines.push(`    DL_ADC12_configConversionMem(${id}_INST, ${id}_ADCMEM_CH0, ${id}_INPUT_CHAN, ${vrefSel}, DL_ADC12_SAMPLE_TIMER_SOURCE_SCOMP0, ${avgEnum}, DL_ADC12_BURN_OUT_SOURCE_DISABLED, DL_ADC12_TRIGGER_MODE_AUTO_NEXT, DL_ADC12_WINDOWS_COMP_MODE_DISABLED);`);
       if (node.params.enableIrq !== false) {
         cLines.push(`    DL_ADC12_clearInterruptStatus(${id}_INST, DL_ADC12_INTERRUPT_MEM0_RESULT_LOADED);`);
         cLines.push(`    DL_ADC12_enableInterrupt(${id}_INST, DL_ADC12_INTERRUPT_MEM0_RESULT_LOADED);`);
@@ -4116,6 +4124,7 @@ function generateProjectCode(projectName, graph) {
         cLines.push(`    DL_UART_Main_enableInterrupt(${id}_INST, DL_UART_MAIN_INTERRUPT_RX);`);
         cLines.push(`    NVIC_EnableIRQ(${id}_INST_INT_IRQN);`);
       }
+      cLines.push(`    DL_UART_Main_enableFIFOs(${id}_INST);`);
       cLines.push(`    DL_UART_Main_enable(${id}_INST);`);
     }
     cLines.push(`}`, ``);
@@ -4611,6 +4620,14 @@ function generateProjectCode(projectName, graph) {
     const sig = buildCustomCFunctionSignature(custom.label, inputs, outputs);
     const body = String(custom.params.code || "").replace(/\r\n/g, "\n");
     customCFuncDecls.push(`/* Function Block: ${custom.label} */`);
+    customCFuncDecls.push(`volatile uint32_t g_${fnId}_runs = 0U;`);
+    for (const out of outputs) {
+      const outInfo = resolveCustomPortCType(out);
+      if (outInfo.isString) {
+        const gVar = `g_${fnId}_${sanitizeCFuncName(out.name)}`;
+        customCFuncDecls.push(`char ${gVar}[${outInfo.bufLen}] = {0};`);
+      }
+    }
     customCFuncDecls.push(`${sig} {`);
     for (const inp of inputs) {
       if (!new RegExp(`\\b${inp.name}\\b`).test(body)) {
@@ -4628,7 +4645,10 @@ function generateProjectCode(projectName, graph) {
     customCFuncDecls.push(`}`);
     customCFuncDecls.push(``);
     for (const out of outputs) {
-      customCOutputExprs.set(`${custom.id}:${out.id}`, `${fnId}_${sanitizeCFuncName(out.name)}`);
+      const outName = sanitizeCFuncName(out.name);
+      const outInfo = resolveCustomPortCType(out);
+      const varName = outInfo.isString ? `g_${fnId}_${outName}` : `${fnId}_${outName}`;
+      customCOutputExprs.set(`${custom.id}:${out.id}`, varName);
     }
   }
   const emitCustomCCall = (custom, indent, outLines) => {
@@ -4710,11 +4730,11 @@ function generateProjectCode(projectName, graph) {
       }
     }
     for (const out of outputs) {
-      const outVar = `${fnId}_${sanitizeCFuncName(out.name)}`;
+      const outName = sanitizeCFuncName(out.name);
+      const outVar = `${fnId}_${outName}`;
       const outInfo = resolveCustomPortCType(out);
       if (outInfo.isString) {
-        outLines.push(`${innerIndent}char ${outVar}[${outInfo.bufLen}] = {0};`);
-        callArgs.push(outVar);
+        callArgs.push(`g_${fnId}_${outName}`);
       } else if (outInfo.isVoidPtr) {
         if (out.arrayLen && out.arrayLen > 1) {
           outLines.push(`${innerIndent}void *${outVar}[${outInfo.bufLen}] = {0};`);
@@ -4743,9 +4763,11 @@ function generateProjectCode(projectName, graph) {
       }
     }
     outLines.push(`${innerIndent}${fnId}_fn(${callArgs.join(", ")});`);
+    outLines.push(`${innerIndent}g_${fnId}_runs++;`);
     for (const out of outputs) {
-      const outVar = `${fnId}_${sanitizeCFuncName(out.name)}`;
+      const outName = sanitizeCFuncName(out.name);
       const outInfo = resolveCustomPortCType(out);
+      const outVar = outInfo.isString ? `g_${fnId}_${outName}` : `${fnId}_${outName}`;
       const isArray = Boolean(out.arrayLen && out.arrayLen > 1);
       const dstEdges = graph.edges.filter((e) => e.sourceNodeId === custom.id && e.sourcePortId === out.id);
       let propagated = false;
@@ -4758,19 +4780,42 @@ function generateProjectCode(projectName, graph) {
           if (outInfo.isString) {
             outLines.push(`${innerIndent}/* Wire sink: ${custom.label}.${out.name} -> ${dst.label}.data (string) */`);
             outLines.push(`${innerIndent}for (uint32_t _i = 0U; _i < ${outInfo.bufLen}U && ${outVar}[_i] != '\\0'; _i++) {`);
-            outLines.push(`${innerIndent}    DL_UART_Main_transmitDataBlocking(${uId}_INST, (uint8_t)${outVar}[_i]);`);
+            outLines.push(`${innerIndent}    uint32_t _tx_wait = 0U;`);
+            outLines.push(`${innerIndent}    while (DL_UART_Main_isTXFIFOFull(${uId}_INST) && (_tx_wait < 500000U)) {`);
+            outLines.push(`${innerIndent}        _tx_wait++;`);
+            outLines.push(`${innerIndent}    }`);
+            outLines.push(`${innerIndent}    if (_tx_wait < 500000U) {`);
+            outLines.push(`${innerIndent}        DL_UART_Main_transmitData(${uId}_INST, (uint8_t)${outVar}[_i]);`);
+            outLines.push(`${innerIndent}        g_${uId}_tx_count++;`);
+            outLines.push(`${innerIndent}    }`);
             outLines.push(`${innerIndent}}`);
             propagated = true;
           } else if (!outInfo.isVoidPtr && !outInfo.isCustom && isArray) {
             outLines.push(`${innerIndent}/* Wire sink: ${custom.label}.${out.name} -> ${dst.label}.data (array) */`);
             outLines.push(`${innerIndent}for (uint32_t _i = 0U; _i < ${outInfo.bufLen}U; _i++) {`);
-            outLines.push(`${innerIndent}    DL_UART_Main_transmitDataBlocking(${uId}_INST, (uint8_t)${outVar}[_i]);`);
+            outLines.push(`${innerIndent}    uint32_t _tx_wait = 0U;`);
+            outLines.push(`${innerIndent}    while (DL_UART_Main_isTXFIFOFull(${uId}_INST) && (_tx_wait < 500000U)) {`);
+            outLines.push(`${innerIndent}        _tx_wait++;`);
+            outLines.push(`${innerIndent}    }`);
+            outLines.push(`${innerIndent}    if (_tx_wait < 500000U) {`);
+            outLines.push(`${innerIndent}        DL_UART_Main_transmitData(${uId}_INST, (uint8_t)${outVar}[_i]);`);
+            outLines.push(`${innerIndent}        g_${uId}_tx_count++;`);
+            outLines.push(`${innerIndent}    }`);
             outLines.push(`${innerIndent}}`);
             propagated = true;
           } else if (!outInfo.isVoidPtr && !outInfo.isCustom) {
             outLines.push(`${innerIndent}/* Wire sink: ${custom.label}.${out.name} -> ${dst.label}.data */`);
             const castExpr = out.type === "uint8_t" || out.type === "char" ? `(uint8_t)${outVar}` : `(uint8_t)((uint32_t)${outVar} & 0xFFU)`;
-            outLines.push(`${innerIndent}DL_UART_Main_transmitDataBlocking(${uId}_INST, ${castExpr});`);
+            outLines.push(`${innerIndent}{`);
+            outLines.push(`${innerIndent}    uint32_t _tx_wait = 0U;`);
+            outLines.push(`${innerIndent}    while (DL_UART_Main_isTXFIFOFull(${uId}_INST) && (_tx_wait < 500000U)) {`);
+            outLines.push(`${innerIndent}        _tx_wait++;`);
+            outLines.push(`${innerIndent}    }`);
+            outLines.push(`${innerIndent}    if (_tx_wait < 500000U) {`);
+            outLines.push(`${innerIndent}        DL_UART_Main_transmitData(${uId}_INST, ${castExpr});`);
+            outLines.push(`${innerIndent}        g_${uId}_tx_count++;`);
+            outLines.push(`${innerIndent}    }`);
+            outLines.push(`${innerIndent}}`);
             propagated = true;
           }
         } else if (dst.type === "dac12" && de.targetPortId === "data" && !outInfo.isString && !outInfo.isVoidPtr && !outInfo.isCustom && !isArray) {
@@ -4991,23 +5036,25 @@ function generateProjectCode(projectName, graph) {
     ` * DRC:     ${drc.errors.length} error(s), ${drc.warnings.length} warning(s)`,
     ` */`,
     `const SYSCTL = scripting.addModule("/ti/driverlib/SYSCTL");`,
-    `SYSCTL.clockTreeEn = true;`,
     `SYSCTL.forceDefaultClkConfig = true;`,
     `SYSCTL.MCLKSource = "${usePll ? "HSCLK" : "SYSOSC"}";`,
     ...usePll ? [`SYSCTL.HSCLKSource = "SYSPLLCLK2X";`] : [],
     ``
   ];
-  if (pinNodes.length > 0) {
+  const syscfgGpioPins = pinNodes.filter(
+    (p) => p.type === "pin_digital_in" || p.type === "pin_digital_out"
+  );
+  if (syscfgGpioPins.length > 0) {
     sysLines.push(`const GPIO = scripting.addModule("/ti/driverlib/GPIO", {}, false);`);
-    pinNodes.forEach((p, idx) => {
+    syscfgGpioPins.forEach((p, idx) => {
+      const pName = sanitizeCIdent(p.label);
       const pin = String(p.pin || p.params.pin || "PA0").toUpperCase();
-      const sig = String(p.signal || p.params.signal || "").toUpperCase();
       const dioNum = getPinMuxInfo(pin)?.dioNum ?? 0;
-      const isInputPin = p.type === "pin_analog_in" || p.type === "pin_digital_in" || p.type === "pin_uart_rx" || p.type === "pin_mcan_rx" || p.type === "pin_spi" && sig.includes("POCI");
+      const isInputPin = p.type === "pin_digital_in";
       sysLines.push(`const GPIO${idx + 1} = GPIO.addInstance();`);
-      sysLines.push(`GPIO${idx + 1}.$name = "${sanitizeCIdent(p.label)}";`);
+      sysLines.push(`GPIO${idx + 1}.$name = "${pName}";`);
       sysLines.push(`GPIO${idx + 1}.associatedPins.create(1);`);
-      sysLines.push(`GPIO${idx + 1}.associatedPins[0].$name = "PIN_0";`);
+      sysLines.push(`GPIO${idx + 1}.associatedPins[0].$name = "${pName}_PIN";`);
       sysLines.push(`GPIO${idx + 1}.associatedPins[0].assignedPort = "PORTA";`);
       sysLines.push(`GPIO${idx + 1}.associatedPins[0].assignedPin = "${dioNum}";`);
       sysLines.push(`GPIO${idx + 1}.associatedPins[0].direction = "${isInputPin ? "INPUT" : "OUTPUT"}";`);
@@ -6793,14 +6840,33 @@ function buildDebugTargetMap(graph, symbols = []) {
       }
       case "uart": {
         const { inst, base } = getInstanceBase(node, "UART0");
+        const txCountSym = `g_${id.toUpperCase()}_tx_count`;
         probes.push(
+          {
+            key: "tx_count",
+            label: "TX bytes",
+            source: "symbol",
+            symbol: txCountSym,
+            address: resolveSymAddr(symbolMap, txCountSym),
+            format: "dec",
+            unit: "B"
+          },
           {
             key: "stat",
             label: "STAT",
             source: "mmio",
             peripheral: inst,
             registerName: "STAT",
-            address: base + 4376 >>> 0,
+            address: base + 4360 >>> 0,
+            format: "hex"
+          },
+          {
+            key: "ctl0",
+            label: "CTL0",
+            source: "mmio",
+            peripheral: inst,
+            registerName: "CTL0",
+            address: base + 4352 >>> 0,
             format: "hex"
           },
           {
@@ -6966,16 +7032,35 @@ function buildDebugTargetMap(graph, symbols = []) {
       case "custom_c": {
         const fnId = sanitizeCFuncName(node.label);
         breakpointSymbol = `${fnId}_fn`;
-        const region = getNodeExecutionRegion(graph, node);
-        if (region && region.params.regionKind === "periodic") {
-          const dueSym = `g_${sanitizeCIdent2(region.label)}_due`;
+        const { outputs } = parseCustomCPorts(node.params);
+        const runsSym = `g_${fnId}_runs`;
+        const runsAddr = resolveSymAddr(symbolMap, runsSym);
+        for (const out of outputs) {
+          if (String(out.type).toLowerCase() === "string" || String(out.type).toLowerCase() === "char*") {
+            const outName = sanitizeCFuncName(out.name);
+            const bufSym = `g_${fnId}_${outName}`;
+            const bufAddr = resolveSymAddr(symbolMap, bufSym);
+            if (bufAddr !== void 0) {
+              probes.push({
+                key: `out_${outName}`,
+                label: `${out.name}[0..3]`,
+                source: "symbol",
+                symbol: bufSym,
+                address: bufAddr,
+                format: "ascii4"
+              });
+            }
+          }
+        }
+        if (runsAddr !== void 0) {
           probes.push({
-            key: "region_due",
-            label: dueSym,
+            key: "runs",
+            label: "Runs",
             source: "symbol",
-            symbol: dueSym,
-            address: resolveSymAddr(symbolMap, dueSym),
-            format: "bool"
+            symbol: runsSym,
+            address: runsAddr,
+            format: "dec",
+            unit: "\xD7"
           });
         } else {
           probes.push({
@@ -7088,6 +7173,16 @@ function formatProbeValue(probe, raw, context) {
     case "float": {
       const f = uint32ToFloat(raw);
       return Number.isFinite(f) ? f.toFixed(2) : "NaN";
+    }
+    case "ascii4": {
+      const u = raw >>> 0;
+      let s = "";
+      for (let i = 0; i < 4; i++) {
+        const b = u >>> i * 8 & 255;
+        if (b === 0) break;
+        s += b >= 32 && b <= 126 ? String.fromCharCode(b) : ".";
+      }
+      return s.length > 0 ? `"${s}\u2026"` : '""';
     }
     default:
       return `0x${(shifted >>> 0).toString(16).toUpperCase()}`;

@@ -18,10 +18,143 @@ interface SerialPortLike {
 
 interface SerialApiLike {
   requestPort: () => Promise<SerialPortLike>;
+  getPorts?: () => Promise<SerialPortLike[]>;
+  addEventListener?: (type: string, listener: (ev: Event) => void) => void;
+  removeEventListener?: (type: string, listener: (ev: Event) => void) => void;
 }
 
 interface NavigatorWithSerial {
   serial?: SerialApiLike;
+}
+
+interface SerialSession {
+  port: SerialPortLike | null;
+  reader: ReadableStreamDefaultReader<Uint8Array> | null;
+  readLoop: Promise<void> | null;
+  baudRate: number;
+  connected: boolean;
+  onLog: ((stream: LogMessage['stream'], text: string) => void) | null;
+  onStateChange: ((connected: boolean) => void) | null;
+}
+
+// Keep active Web Serial session alive across bottom-panel tab switches
+// so the button state always matches the real open port.
+const serialSession: SerialSession = {
+  port: null,
+  reader: null,
+  readLoop: null,
+  baudRate: 115200,
+  connected: false,
+  onLog: null,
+  onStateChange: null,
+};
+
+function notifyState(connected: boolean) {
+  serialSession.connected = connected;
+  serialSession.onStateChange?.(connected);
+}
+
+function pushSessionLog(stream: LogMessage['stream'], text: string) {
+  serialSession.onLog?.(stream, text);
+}
+
+async function startReadLoop(port: SerialPortLike) {
+  if (!port.readable) return;
+  if (port.readable.locked) {
+    if (!serialSession.reader) {
+      pushSessionLog('info', 'Serial port stream is already locked by an active reader.');
+    }
+    return;
+  }
+
+  const reader = port.readable.getReader();
+  serialSession.reader = reader;
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  let loop: Promise<void> | null = null;
+  loop = (async () => {
+    try {
+      while (serialSession.port === port && serialSession.reader === reader) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split(/\r?\n/);
+        buffer = parts.pop() || '';
+        for (const line of parts) {
+          if (line.length > 0) pushSessionLog('stdout', `RX ← ${line}`);
+        }
+      }
+    } catch (err) {
+      if (serialSession.port === port) {
+        pushSessionLog('stderr', `Serial read error: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    } finally {
+      try {
+        reader.releaseLock();
+      } catch {
+        // lock already released
+      }
+      if (serialSession.reader === reader) {
+        serialSession.reader = null;
+      }
+      if (loop && serialSession.readLoop === loop) {
+        serialSession.readLoop = null;
+      }
+    }
+  })();
+
+  serialSession.readLoop = loop;
+}
+
+async function closeActiveSession(): Promise<boolean> {
+  const port = serialSession.port;
+  const reader = serialSession.reader;
+  const readLoop = serialSession.readLoop;
+
+  // Clear references first so the read loop knows this is an intentional close.
+  serialSession.port = null;
+  serialSession.reader = null;
+  serialSession.readLoop = null;
+
+  if (reader) {
+    try {
+      await reader.cancel();
+    } catch {
+      // ignore cancel errors
+    }
+    try {
+      reader.releaseLock();
+    } catch {
+      // already released in loop finally
+    }
+  }
+
+  if (readLoop) {
+    await Promise.race([
+      readLoop.catch(() => {}),
+      new Promise<void>((resolve) => setTimeout(resolve, 400)),
+    ]);
+  }
+
+  if (port) {
+    try {
+      await port.close();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!msg.toLowerCase().includes('already closed')) {
+        pushSessionLog('stderr', `Serial close failed: ${msg}`);
+        if (port.readable || port.writable) {
+          serialSession.port = port;
+          notifyState(true);
+          return false;
+        }
+      }
+    }
+  }
+
+  notifyState(false);
+  return true;
 }
 
 interface LiveTelemetryPanelProps {
@@ -43,13 +176,14 @@ export const LiveTelemetryPanel: React.FC<LiveTelemetryPanelProps> = ({
 }) => {
   const [ports, setPorts] = useState<{ path: string; label: string }[]>([]);
   const [selectedPort, setSelectedPort] = useState<string>(defaultPort || '');
-  const [baudRate, setBaudRate] = useState<number>(defaultBaud || 115200);
+  const [baudRate, setBaudRate] = useState<number>(
+    serialSession.connected ? serialSession.baudRate : defaultBaud || 115200
+  );
   const [lineEnding, setLineEnding] = useState<'none' | 'nl' | 'cr' | 'nlcr'>('nlcr');
-  const [connected, setConnected] = useState(false);
+  const [connected, setConnected] = useState<boolean>(serialSession.connected);
+  const [busy, setBusy] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [txInput, setTxInput] = useState('');
-  const portRef = useRef<SerialPortLike | null>(null);
-  const readerRef = useRef<ReadableStreamDefaultReader<Uint8Array> | null>(null);
   const logEndRef = useRef<HTMLDivElement>(null);
 
   const scanPorts = async () => {
@@ -68,10 +202,45 @@ export const LiveTelemetryPanel: React.FC<LiveTelemetryPanelProps> = ({
   };
 
   useEffect(() => {
-    scanPorts();
+    serialSession.onLog = onPushLog;
+    serialSession.onStateChange = setConnected;
     return () => {
-      readerRef.current?.cancel().catch(() => {});
-      portRef.current?.close().catch(() => {});
+      if (serialSession.onLog === onPushLog) serialSession.onLog = null;
+      if (serialSession.onStateChange === setConnected) serialSession.onStateChange = null;
+    };
+  }, [onPushLog]);
+
+  useEffect(() => {
+    scanPorts();
+    setConnected(serialSession.connected);
+
+    const serialApi = (navigator as unknown as NavigatorWithSerial).serial;
+    const handleUsbDisconnect = (ev: Event) => {
+      const targetPort = (ev as Event & { target?: SerialPortLike }).target;
+      if (serialSession.port && (!targetPort || targetPort === serialSession.port)) {
+        closeActiveSession().then(() => {
+          pushSessionLog('info', 'Serial device unplugged.');
+        });
+      }
+    };
+    serialApi?.addEventListener?.('disconnect', handleUsbDisconnect);
+
+    // Sync if a previously granted port is already open in this browser tab.
+    if (!serialSession.connected && serialApi?.getPorts) {
+      serialApi.getPorts().then((granted) => {
+        const alreadyOpen = granted.find((p) => p.readable !== null || p.writable !== null);
+        if (alreadyOpen && !serialSession.connected) {
+          serialSession.port = alreadyOpen;
+          notifyState(true);
+          if (alreadyOpen.readable && !alreadyOpen.readable.locked) {
+            startReadLoop(alreadyOpen);
+          }
+        }
+      }).catch(() => {});
+    }
+
+    return () => {
+      serialApi?.removeEventListener?.('disconnect', handleUsbDisconnect);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -81,24 +250,20 @@ export const LiveTelemetryPanel: React.FC<LiveTelemetryPanelProps> = ({
   }, [logs]);
 
   const handleDisconnect = async () => {
+    if (busy) return;
+    setBusy(true);
     try {
-      if (readerRef.current) {
-        await readerRef.current.cancel();
-        readerRef.current = null;
+      const ok = await closeActiveSession();
+      if (ok) {
+        onPushLog('info', 'Serial port disconnected.');
       }
-      if (portRef.current) {
-        await portRef.current.close();
-        portRef.current = null;
-      }
-    } catch {
-      // ignore close errors
     } finally {
-      setConnected(false);
-      onPushLog('info', 'Serial port disconnected.');
+      setBusy(false);
     }
   };
 
   const handleConnect = async () => {
+    if (busy) return;
     if (connected) {
       await handleDisconnect();
       return;
@@ -113,56 +278,58 @@ export const LiveTelemetryPanel: React.FC<LiveTelemetryPanelProps> = ({
       return;
     }
 
+    setBusy(true);
     try {
       const port = await serialApi.requestPort();
-      await port.open({ baudRate, dataBits: 8, stopBits: 1, parity: 'none' });
-      portRef.current = port;
-      setConnected(true);
-      onPushLog('info', `Connected to serial device at ${baudRate} baud (8N1).`);
+      let reattached = false;
 
-      if (port.readable) {
-        const reader = port.readable.getReader();
-        readerRef.current = reader;
-        const decoder = new TextDecoder();
-        let buffer = '';
-
-        (async () => {
-          try {
-            while (true) {
-              const { value, done } = await reader.read();
-              if (done) break;
-              buffer += decoder.decode(value, { stream: true });
-              const parts = buffer.split(/\r?\n/);
-              buffer = parts.pop() || '';
-              for (const line of parts) {
-                if (line.length > 0) onPushLog('stdout', `RX ← ${line}`);
-              }
-            }
-          } catch (err) {
-            onPushLog('stderr', `Serial read error: ${err instanceof Error ? err.message : String(err)}`);
-          } finally {
-            setConnected(false);
+      if (port.readable !== null || port.writable !== null) {
+        reattached = true;
+      } else {
+        try {
+          await port.open({ baudRate, dataBits: 8, stopBits: 1, parity: 'none' });
+        } catch (openErr) {
+          const openMsg = openErr instanceof Error ? openErr.message : String(openErr);
+          if (openMsg.toLowerCase().includes('already open') && (port.readable !== null || port.writable !== null)) {
+            reattached = true;
+          } else {
+            throw openErr;
           }
-        })();
+        }
       }
+
+      serialSession.port = port;
+      serialSession.baudRate = baudRate;
+      notifyState(true);
+
+      if (reattached) {
+        onPushLog('info', 'Reattached to already-open serial port.');
+      } else {
+        onPushLog('info', `Connected to serial device at ${baudRate} baud (8N1).`);
+      }
+
+      await startReadLoop(port);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (!msg.toLowerCase().includes('no port selected')) {
         onPushLog('stderr', `Serial connect failed: ${msg}`);
       }
+    } finally {
+      setBusy(false);
     }
   };
 
   const handleSend = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (!txInput.length) return;
-    if (!connected || !portRef.current?.writable) {
+    const port = serialSession.port;
+    if (!connected || !port?.writable) {
       onPushLog('stderr', 'Cannot send: no active serial port connected. Click Connect Serial first.');
       return;
     }
     const suffix =
       lineEnding === 'nlcr' ? '\r\n' : lineEnding === 'nl' ? '\n' : lineEnding === 'cr' ? '\r' : '';
-    const writer = portRef.current.writable.getWriter();
+    const writer = port.writable.getWriter();
     try {
       await writer.write(new TextEncoder().encode(txInput + suffix));
       onPushLog('command', `TX → ${txInput}`);
@@ -182,14 +349,15 @@ export const LiveTelemetryPanel: React.FC<LiveTelemetryPanelProps> = ({
           <button
             type="button"
             onClick={handleConnect}
-            className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium border cursor-pointer whitespace-nowrap ${
+            disabled={busy}
+            className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium border cursor-pointer whitespace-nowrap disabled:opacity-60 ${
               connected
                 ? 'border-[#000000] bg-[#000000] text-white hover:bg-[#222222]'
                 : 'border-[#CC0000] bg-[#CC0000] text-white hover:bg-[#990000]'
             }`}
           >
             {connected ? <Unplug className="w-3 h-3" /> : <Plug className="w-3 h-3" />}
-            {connected ? 'Disconnect' : 'Connect Serial'}
+            {busy ? (connected ? 'Disconnecting...' : 'Connecting...') : connected ? 'Disconnect' : 'Connect Serial'}
           </button>
 
           <select
