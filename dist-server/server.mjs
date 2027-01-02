@@ -5038,10 +5038,11 @@ function generateProjectCode(projectName, graph) {
     `const SYSCTL = scripting.addModule("/ti/driverlib/SYSCTL");`,
     `SYSCTL.forceDefaultClkConfig = true;`,
     ...usePll ? [
+      `SYSCTL.waitState = "2";`,
       `SYSCTL.SYSPLL_Pdiv = 2;`,
       `SYSCTL.SYSPLL_Qdiv = ${pll.qdiv + 1};`,
-      `SYSCTL.SYSPLL_CLK2XEn = true;`,
-      `SYSCTL.HSCLKSource = "SYSPLLCLK2X";`,
+      `SYSCTL.SYSPLL_CLK0En = true;`,
+      `SYSCTL.HSCLKSource = "SYSPLLCLK0";`,
       `SYSCTL.MCLKSource = "HSCLK";`
     ] : [`SYSCTL.MCLKSource = "SYSOSC";`],
     ``
