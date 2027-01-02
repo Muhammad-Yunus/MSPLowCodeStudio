@@ -1057,7 +1057,7 @@ var COMPONENT_CATALOG = [
       { key: "channel", label: "Channel (0-12)", type: "number", min: 0, max: 12 },
       { key: "resolution", label: "Resolution", type: "select", options: [{ value: "12-bit", label: "12-bit" }, { value: "10-bit", label: "10-bit" }, { value: "8-bit", label: "8-bit" }] },
       { key: "vrefSource", label: "Reference Source", type: "select", options: [{ value: "VREF_INTERNAL", label: "Internal VREF" }, { value: "VDDA", label: "VDDA (3.3V)" }, { value: "VREF_EXT", label: "External Pin (PA23)" }] },
-      { key: "sampleTimeNs", label: "Sample Time", type: "number", unit: "ns", min: 62, max: 1e4 },
+      { key: "sampleTimeNs", label: "Sample & Hold (SCOMP0)", type: "number", unit: "ns", min: 250, max: 255750 },
       { key: "averaging", label: "HW Averaging", type: "select", options: [{ value: "1", label: "1x (Off)" }, { value: "4", label: "4x" }, { value: "16", label: "16x" }, { value: "64", label: "64x" }] },
       { key: "enableIrq", label: "Enable MEM0 IRQ", type: "boolean" }
     ],
@@ -1497,13 +1497,14 @@ var COMPONENT_CATALOG = [
       { id: "tx", label: "tx", direction: "out", domain: "comm", side: "right", yOffset: 48 },
       { id: "isr", label: "isr", direction: "out", domain: "isr", side: "right", yOffset: 80 }
     ],
-    defaultParams: { instance: "UART0", baudRate: "115200", dataBits: "8", parity: "NONE", stopBits: "1" },
+    defaultParams: { instance: "UART0", baudRate: "115200", dataBits: "8", parity: "NONE", stopBits: "1", txIntervalMs: 500 },
     paramSchema: [
       { key: "instance", label: "Peripheral Instance", type: "select", options: [{ value: "UART0", label: "UART0" }, { value: "UART1", label: "UART1" }, { value: "UART2", label: "UART2" }, { value: "UART3", label: "UART3" }] },
       { key: "baudRate", label: "Baud Rate", type: "select", options: [{ value: "9600", label: "9600 bps" }, { value: "57600", label: "57600 bps" }, { value: "115200", label: "115200 bps" }, { value: "230400", label: "230400 bps" }, { value: "921600", label: "921600 bps" }] },
       { key: "dataBits", label: "Data Bits", type: "select", options: [{ value: "8", label: "8 bits" }, { value: "7", label: "7 bits" }] },
       { key: "parity", label: "Parity", type: "select", options: [{ value: "NONE", label: "None" }, { value: "EVEN", label: "Even" }, { value: "ODD", label: "Odd" }] },
-      { key: "stopBits", label: "Stop Bits", type: "select", options: [{ value: "1", label: "1 stop bit" }, { value: "2", label: "2 stop bits" }] }
+      { key: "stopBits", label: "Stop Bits", type: "select", options: [{ value: "1", label: "1 stop bit" }, { value: "2", label: "2 stop bits" }] },
+      { key: "txIntervalMs", label: "Stream Interval", type: "number", unit: "ms", min: 0, max: 1e4 }
     ],
     peripheralPrefix: "UART"
   },
@@ -3336,7 +3337,13 @@ function generateProjectCode(projectName, graph) {
   const customCNodes = graph.nodes.filter((n) => n.type === "custom_c");
   const execRegions = graph.nodes.filter((n) => n.type === "exec_region");
   const periodicRegions = execRegions.filter((n) => n.params.regionKind === "periodic");
-  const needsSysTick = systickNodes.length > 0 || taskNodes.length > 0 || periodicRegions.length > 0 || delayNodes.some((d) => d.params.mode !== "BLOCKING");
+  const needsAdcUartTick = uartNodes.length > 0 && adcNodes.some((adc) => {
+    if (getConnectedSources(graph, adc.id, "soc").some((s) => s.type === "timer_g")) return false;
+    const dataTargets = getConnectedTargets(graph, adc.id, "data");
+    return dataTargets.some((t) => t.type === "uart") || dataTargets.filter((t) => t.type === "filter_lp").some((f) => getConnectedTargets(graph, f.id, "out").some((u) => u.type === "uart"));
+  });
+  const needsSysTick = systickNodes.length > 0 || taskNodes.length > 0 || periodicRegions.length > 0 || needsAdcUartTick || delayNodes.some((d) => d.params.mode !== "BLOCKING");
+  const autoSysTick = systickNodes.length === 0 && (periodicRegions.length > 0 || needsAdcUartTick);
   const pinNodes = graph.nodes.filter((n) => n.type.startsWith("pin_"));
   const assignments = extractPinAssignments("local", graph);
   const mainClock = clockNodes[0];
@@ -3445,7 +3452,7 @@ function generateProjectCode(projectName, graph) {
     hLines.push(`#define ${id}_PERIOD_CYCLES            (${reload}U)`);
     hLines.push(``);
   }
-  if (systickNodes.length === 0 && periodicRegions.length > 0) {
+  if (autoSysTick) {
     const reload = Math.min(16777215, Math.max(1, Math.round(mclkHz / 1e3)));
     hLines.push(`#define SYSTICK_AUTO_PERIOD_CYCLES       (${reload}U)`);
     hLines.push(``);
@@ -3577,7 +3584,7 @@ function generateProjectCode(projectName, graph) {
   if (dacNodes.length > 0) hLines.push(`void SYSCFG_DL_DAC12_init(void);`);
   if (compNodes.length > 0) hLines.push(`void SYSCFG_DL_COMP_init(void);`);
   if (timerNodes.length > 0 || pwmNodes.length > 0) hLines.push(`void SYSCFG_DL_Timer_init(void);`);
-  if (systickNodes.length > 0 || periodicRegions.length > 0) hLines.push(`void SYSCFG_DL_SYSTICK_init(void);`);
+  if (systickNodes.length > 0 || autoSysTick) hLines.push(`void SYSCFG_DL_SYSTICK_init(void);`);
   if (dmaNodes.length > 0) hLines.push(`void SYSCFG_DL_DMA_init(void);`);
   if (rtcNodes.length > 0) hLines.push(`void SYSCFG_DL_RTC_init(void);`);
   if (mathaclNodes.length > 0) hLines.push(`void SYSCFG_DL_MATHACL_init(void);`);
@@ -3641,7 +3648,7 @@ function generateProjectCode(projectName, graph) {
   if (i2cNodes.length > 0) cLines.push(`    SYSCFG_DL_I2C_init();`);
   if (spiNodes.length > 0) cLines.push(`    SYSCFG_DL_SPI_init();`);
   if (mcanNodes.length > 0) cLines.push(`    SYSCFG_DL_MCAN_init();`);
-  if (systickNodes.length > 0 || periodicRegions.length > 0) cLines.push(`    SYSCFG_DL_SYSTICK_init();`);
+  if (systickNodes.length > 0 || autoSysTick) cLines.push(`    SYSCFG_DL_SYSTICK_init();`);
   cLines.push(`}`, ``);
   cLines.push(`void SYSCFG_DL_SYSCTL_init(void) {`);
   cLines.push(`    DL_SYSCTL_setBORThreshold(DL_SYSCTL_BOR_THRESHOLD_LEVEL_0);`);
@@ -3817,7 +3824,7 @@ function generateProjectCode(projectName, graph) {
       if (avg > 1) {
         cLines.push(`    DL_ADC12_configHwAverage(${id}_INST, DL_ADC12_HW_AVG_NUM_ACC_${avg}, DL_ADC12_HW_AVG_DEN_DIV_BY_${avg});`);
       }
-      cLines.push(`    DL_ADC12_setSampleTime0(${id}_INST, ${Math.max(1, Math.round(Number(node.params.sampleTimeNs ?? 500) / 250))}U);`);
+      cLines.push(`    DL_ADC12_setSampleTime0(${id}_INST, ${Math.min(1023, Math.max(1, Math.round(Number(node.params.sampleTimeNs ?? 500) / 250)))}U);`);
       cLines.push(`    DL_ADC12_configConversionMem(${id}_INST, ${id}_ADCMEM_CH0, ${id}_INPUT_CHAN, ${vrefSel}, DL_ADC12_SAMPLE_TIMER_SOURCE_SCOMP0, ${avgEnum}, DL_ADC12_BURN_OUT_SOURCE_DISABLED, DL_ADC12_TRIGGER_MODE_AUTO_NEXT, DL_ADC12_WINDOWS_COMP_MODE_DISABLED);`);
       if (node.params.enableIrq !== false) {
         cLines.push(`    DL_ADC12_clearInterruptStatus(${id}_INST, DL_ADC12_INTERRUPT_MEM0_RESULT_LOADED);`);
@@ -3991,7 +3998,7 @@ function generateProjectCode(projectName, graph) {
       }
       cLines.push(`}`, ``);
     }
-  } else if (periodicRegions.length > 0) {
+  } else if (autoSysTick) {
     cLines.push(`void SYSCFG_DL_SYSTICK_init(void) {`);
     cLines.push(`    DL_SYSTICK_config(SYSTICK_AUTO_PERIOD_CYCLES);`);
     cLines.push(`}`, ``);
@@ -4357,10 +4364,6 @@ function generateProjectCode(projectName, graph) {
     const adcVrefNodes = getConnectedSources(graph, adc.id, "vref");
     const adcVrefMv = adcVrefNodes.some((v) => v.params.voltage === "2.5V") ? 2500 : adcVrefNodes.some((v) => v.params.voltage === "1.4V") || adc.params.vrefSource === "VREF_INTERNAL" ? 1400 : 3300;
     const adcIsHwTriggered = getConnectedSources(graph, adc.id, "soc").some((s) => s.type === "timer_g");
-    const adcScompCycles = Math.max(1, Math.round(Number(adc.params.sampleTimeNs ?? 500) / 250));
-    const adcAvg = Math.max(1, Number(adc.params.averaging || 1));
-    const estSps = 4e6 / ((adcScompCycles + 14) * adcAvg);
-    const uartTxDiv = adcIsHwTriggered ? 1 : Math.max(1, Math.round(estSps / 10));
     const dataTargets = getConnectedTargets(graph, adc.id, "data");
     const connectedFilters = dataTargets.filter((n) => n.type === "filter_lp");
     const connectedCompares = [
@@ -4415,11 +4418,12 @@ function generateProjectCode(projectName, graph) {
           cLines.push(`            g_${sanitizeCIdent(tgt.label)} = (uint32_t)${varExpr};`);
         } else if (tgt.type === "uart") {
           const uId = sanitizeCIdent(tgt.label).toUpperCase();
-          if (uartTxDiv > 1) {
+          const txIntervalMs = Math.max(0, Number(tgt.params.txIntervalMs ?? 500));
+          if (!adcIsHwTriggered && txIntervalMs > 0) {
             cLines.push(`            {`);
-            cLines.push(`                static uint32_t _tx_div_${adcId}_${uId} = 0U;`);
-            cLines.push(`                if (++_tx_div_${adcId}_${uId} >= ${uartTxDiv}U) {`);
-            cLines.push(`                    _tx_div_${adcId}_${uId} = 0U;`);
+            cLines.push(`                static uint32_t _last_ms_${adcId}_${uId} = 0U;`);
+            cLines.push(`                if ((uint32_t)(g_systick_ms - _last_ms_${adcId}_${uId}) >= ${txIntervalMs}U) {`);
+            cLines.push(`                    _last_ms_${adcId}_${uId} = g_systick_ms;`);
             cLines.push(`                    mls_uart_tx_adc(${uId}_INST, &g_${uId}_tx_count, (uint32_t)(${varExpr}), ${adcMaxCnt}U, ${adcVrefMv}U);`);
             cLines.push(`                }`);
             cLines.push(`            }`);

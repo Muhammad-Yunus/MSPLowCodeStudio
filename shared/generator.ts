@@ -217,11 +217,25 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
   const customCNodes = graph.nodes.filter((n) => n.type === 'custom_c');
   const execRegions = graph.nodes.filter((n) => n.type === 'exec_region');
   const periodicRegions = execRegions.filter((n) => n.params.regionKind === 'periodic');
+  const needsAdcUartTick =
+    uartNodes.length > 0 &&
+    adcNodes.some((adc) => {
+      if (getConnectedSources(graph, adc.id, 'soc').some((s) => s.type === 'timer_g')) return false;
+      const dataTargets = getConnectedTargets(graph, adc.id, 'data');
+      return (
+        dataTargets.some((t) => t.type === 'uart') ||
+        dataTargets
+          .filter((t) => t.type === 'filter_lp')
+          .some((f) => getConnectedTargets(graph, f.id, 'out').some((u) => u.type === 'uart'))
+      );
+    });
   const needsSysTick =
     systickNodes.length > 0 ||
     taskNodes.length > 0 ||
     periodicRegions.length > 0 ||
+    needsAdcUartTick ||
     delayNodes.some((d) => d.params.mode !== 'BLOCKING');
+  const autoSysTick = systickNodes.length === 0 && (periodicRegions.length > 0 || needsAdcUartTick);
   const pinNodes = graph.nodes.filter((n) => n.type.startsWith('pin_'));
 
   const assignments = extractPinAssignments('local', graph);
@@ -346,7 +360,7 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
     hLines.push(`#define ${id}_PERIOD_CYCLES            (${reload}U)`);
     hLines.push(``);
   }
-  if (systickNodes.length === 0 && periodicRegions.length > 0) {
+  if (autoSysTick) {
     const reload = Math.min(0x00ffffff, Math.max(1, Math.round(mclkHz / 1000)));
     hLines.push(`#define SYSTICK_AUTO_PERIOD_CYCLES       (${reload}U)`);
     hLines.push(``);
@@ -500,7 +514,7 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
   if (dacNodes.length > 0) hLines.push(`void SYSCFG_DL_DAC12_init(void);`);
   if (compNodes.length > 0) hLines.push(`void SYSCFG_DL_COMP_init(void);`);
   if (timerNodes.length > 0 || pwmNodes.length > 0) hLines.push(`void SYSCFG_DL_Timer_init(void);`);
-  if (systickNodes.length > 0 || periodicRegions.length > 0) hLines.push(`void SYSCFG_DL_SYSTICK_init(void);`);
+  if (systickNodes.length > 0 || autoSysTick) hLines.push(`void SYSCFG_DL_SYSTICK_init(void);`);
   if (dmaNodes.length > 0) hLines.push(`void SYSCFG_DL_DMA_init(void);`);
   if (rtcNodes.length > 0) hLines.push(`void SYSCFG_DL_RTC_init(void);`);
   if (mathaclNodes.length > 0) hLines.push(`void SYSCFG_DL_MATHACL_init(void);`);
@@ -572,7 +586,7 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
   if (i2cNodes.length > 0) cLines.push(`    SYSCFG_DL_I2C_init();`);
   if (spiNodes.length > 0) cLines.push(`    SYSCFG_DL_SPI_init();`);
   if (mcanNodes.length > 0) cLines.push(`    SYSCFG_DL_MCAN_init();`);
-  if (systickNodes.length > 0 || periodicRegions.length > 0) cLines.push(`    SYSCFG_DL_SYSTICK_init();`);
+  if (systickNodes.length > 0 || autoSysTick) cLines.push(`    SYSCFG_DL_SYSTICK_init();`);
   cLines.push(`}`, ``);
 
   // SYSCTL
@@ -972,7 +986,7 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
       }
       cLines.push(`}`, ``);
     }
-  } else if (periodicRegions.length > 0) {
+  } else if (autoSysTick) {
     cLines.push(`void SYSCFG_DL_SYSTICK_init(void) {`);
     cLines.push(`    DL_SYSTICK_config(SYSTICK_AUTO_PERIOD_CYCLES);`);
     cLines.push(`}`, ``);
@@ -1397,10 +1411,6 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
         ? 1400
         : 3300;
     const adcIsHwTriggered = getConnectedSources(graph, adc.id, 'soc').some((s) => s.type === 'timer_g');
-    const adcScompCycles = Math.min(1023, Math.max(1, Math.round(Number(adc.params.sampleTimeNs ?? 500) / 250)));
-    const adcAvg = Math.max(1, Number(adc.params.averaging || 1));
-    const estSps = 4_000_000 / ((adcScompCycles + 14) * adcAvg);
-    const uartTxDiv = adcIsHwTriggered ? 1 : Math.max(1, Math.round(estSps / 10));
     const dataTargets = getConnectedTargets(graph, adc.id, 'data');
     const connectedFilters = dataTargets.filter((n) => n.type === 'filter_lp');
     const connectedCompares = [
@@ -1456,11 +1466,12 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
           cLines.push(`            g_${sanitizeCIdent(tgt.label)} = (uint32_t)${varExpr};`);
         } else if (tgt.type === 'uart') {
           const uId = sanitizeCIdent(tgt.label).toUpperCase();
-          if (uartTxDiv > 1) {
+          const txIntervalMs = Math.max(0, Number(tgt.params.txIntervalMs ?? 500));
+          if (!adcIsHwTriggered && txIntervalMs > 0) {
             cLines.push(`            {`);
-            cLines.push(`                static uint32_t _tx_div_${adcId}_${uId} = 0U;`);
-            cLines.push(`                if (++_tx_div_${adcId}_${uId} >= ${uartTxDiv}U) {`);
-            cLines.push(`                    _tx_div_${adcId}_${uId} = 0U;`);
+            cLines.push(`                static uint32_t _last_ms_${adcId}_${uId} = 0U;`);
+            cLines.push(`                if ((uint32_t)(g_systick_ms - _last_ms_${adcId}_${uId}) >= ${txIntervalMs}U) {`);
+            cLines.push(`                    _last_ms_${adcId}_${uId} = g_systick_ms;`);
             cLines.push(`                    mls_uart_tx_adc(${uId}_INST, &g_${uId}_tx_count, (uint32_t)(${varExpr}), ${adcMaxCnt}U, ${adcVrefMv}U);`);
             cLines.push(`                }`);
             cLines.push(`            }`);
