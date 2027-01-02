@@ -1308,8 +1308,12 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
     cLines.push(`    float deriv = (dt_s > 0.0f) ? ((err - ctx->prev_err) / dt_s) : 0.0f;`);
     cLines.push(`    ctx->prev_err = err;`);
     cLines.push(`    float u = (ctx->kp * err) + (ctx->ki * ctx->integral) + (ctx->kd * deriv);`);
-    cLines.push(`    if (u > ctx->out_max) u = ctx->out_max;`);
-    cLines.push(`    if (u < -ctx->out_max) u = -ctx->out_max;`);
+    cLines.push(`    if (u > ctx->out_max) {`);
+    cLines.push(`        u = ctx->out_max;`);
+    cLines.push(`    }`);
+    cLines.push(`    if (u < -ctx->out_max) {`);
+    cLines.push(`        u = -ctx->out_max;`);
+    cLines.push(`    }`);
     cLines.push(`    return u;`);
     cLines.push(`}`, ``);
   }

@@ -393,7 +393,8 @@ export const EXAMPLE_PRESETS: ExamplePreset[] = [
           params: {
             inputsJson: JSON.stringify([]),
             outputsJson: JSON.stringify([{ id: 'duty', name: 'duty', type: 'uint32_t' }]),
-            code: 'static uint32_t level = 0U;\nstatic int32_t dir = 1;\nif (level >= 100U) { dir = -1; }\nelse if (level == 0U) { dir = 1; }\nlevel = (uint32_t)((int32_t)level + dir);\n*duty = level;',
+            code:
+              'static uint32_t level = 0U;\nstatic int32_t dir = 1;\nif (level >= 100U) {\n    dir = -1;\n} else if (level == 0U) {\n    dir = 1;\n}\nlevel = (uint32_t)((int32_t)level + dir);\n*duty = level;',
           },
         },
         {
@@ -627,7 +628,7 @@ export const EXAMPLE_PRESETS: ExamplePreset[] = [
           y: 128,
           params: {
             handlerCode:
-              'if (DL_COMP_getComparatorOutput(COMP_ALARM_INST)) { DL_GPIO_setPins(PIN_ALARM_LED_PORT, PIN_ALARM_LED_PIN); }\nelse { DL_GPIO_clearPins(PIN_ALARM_LED_PORT, PIN_ALARM_LED_PIN); }',
+              'if (DL_COMP_getComparatorOutput(COMP_ALARM_INST)) {\n    DL_GPIO_setPins(PIN_ALARM_LED_PORT, PIN_ALARM_LED_PIN);\n} else {\n    DL_GPIO_clearPins(PIN_ALARM_LED_PORT, PIN_ALARM_LED_PIN);\n}',
           },
         },
       ],
@@ -1733,7 +1734,7 @@ export const EXAMPLE_PRESETS: ExamplePreset[] = [
           params: {
             periodMs: 1,
             taskCode:
-              'float fb = (float)DL_ADC12_getMemResult(ADC_CURRENT_INST, ADC_CURRENT_ADCMEM_CH0);\nfloat u = PID_Current_step(&g_PID_Current, (float)g_Current_SP, fb, 0.001f);\nuint32_t cc = (u > 0.0f) ? (uint32_t)u : 0U;\nif (cc > PWM_MOTOR_PERIOD_COUNTS) cc = PWM_MOTOR_PERIOD_COUNTS;\nDL_TimerA_setCaptureCompareValue(PWM_MOTOR_INST, cc, DL_TIMER_CC_0_INDEX);',
+              'float fb = (float)DL_ADC12_getMemResult(ADC_CURRENT_INST, ADC_CURRENT_ADCMEM_CH0);\nfloat u = PID_Current_step(&g_PID_Current, (float)g_Current_SP, fb, 0.001f);\nuint32_t cc = (u > 0.0f) ? (uint32_t)u : 0U;\nif (cc > PWM_MOTOR_PERIOD_COUNTS) {\n    cc = PWM_MOTOR_PERIOD_COUNTS;\n}\nDL_TimerA_setCaptureCompareValue(PWM_MOTOR_INST, cc, DL_TIMER_CC_0_INDEX);',
           },
         },
       ],
@@ -1894,7 +1895,7 @@ export const EXAMPLE_PRESETS: ExamplePreset[] = [
           params: {
             periodMs: 5,
             taskCode:
-              'uint32_t angle_q15 = ((uint32_t)g_Speed_SP) << 3;\nuint32_t sin_val = Math_SinCos_compute(angle_q15, 0U);\nfloat u = PID_Speed_step(&g_PID_Speed, (float)g_Speed_SP, (float)(sin_val & 0x0FFFU), 0.005f);\nuint32_t cc = (u > 0.0f) ? (uint32_t)u : 0U;\nif (cc > PWM_DRIVE_PERIOD_COUNTS) cc = PWM_DRIVE_PERIOD_COUNTS;\nDL_TimerA_setCaptureCompareValue(PWM_DRIVE_INST, cc, DL_TIMER_CC_0_INDEX);\nDL_UART_Main_transmitData(UART_SCOPE_INST, (uint8_t)(cc >> 4));',
+              'uint32_t angle_q15 = ((uint32_t)g_Speed_SP) << 3;\nuint32_t sin_val = Math_SinCos_compute(angle_q15, 0U);\nfloat u = PID_Speed_step(&g_PID_Speed, (float)g_Speed_SP, (float)(sin_val & 0x0FFFU), 0.005f);\nuint32_t cc = (u > 0.0f) ? (uint32_t)u : 0U;\nif (cc > PWM_DRIVE_PERIOD_COUNTS) {\n    cc = PWM_DRIVE_PERIOD_COUNTS;\n}\nDL_TimerA_setCaptureCompareValue(PWM_DRIVE_INST, cc, DL_TIMER_CC_0_INDEX);\nDL_UART_Main_transmitData(UART_SCOPE_INST, (uint8_t)(cc >> 4));',
           },
         },
       ],
