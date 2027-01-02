@@ -113,6 +113,7 @@ import { PropertiesPanel } from './components/PropertiesPanel.tsx';
 import { SettingsModal } from './components/SettingsModal.tsx';
 import { ProjectModal } from './components/ProjectModal.tsx';
 import { LiveTelemetryPanel } from './components/LiveTelemetryPanel.tsx';
+import { ExampleProjectModal } from './components/ExampleProjectModal.tsx';
 import { DebugWatchPanel } from './components/DebugWatchPanel.tsx';
 import { BlockDebugInspector } from './components/BlockDebugInspector.tsx';
 
@@ -252,6 +253,7 @@ export default function App() {
   // Modals & menus
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [projectsOpen, setProjectsOpen] = useState(false);
+  const [pendingExample, setPendingExample] = useState<ExamplePreset | null>(null);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [examplesSubmenuOpen, setExamplesSubmenuOpen] = useState(false);
 
@@ -766,15 +768,27 @@ export default function App() {
     }
   };
 
-  const handleLoadExample = async (preset: ExamplePreset) => {
+  const handleLoadExample = (preset: ExamplePreset) => {
+    setOpenMenu(null);
+    setExamplesSubmenuOpen(false);
+    setPendingExample(preset);
+  };
+
+  const handleConfirmCreateFromExample = async (preset: ExamplePreset, projectName: string) => {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     const nextGraph = preset.buildGraph();
     const drc = runSchematicDRC(nextGraph);
-    setGraph(nextGraph);
+    const detail = await api.createProject(projectName, false, nextGraph);
+    const list = await api.listProjects();
+    setProjects(list);
+    setActiveProject(detail);
+    setGraph(detail.schematic);
     setSelectedNodeId(null);
     setSelectedEdgeId(null);
     setSelectedBoardPin(null);
     setCliProblems([]);
+    setDebugServerMap(null);
+    setDiskRefresh((n) => n + 1);
     setMetrics((m) => ({
       ...m,
       status: 'IDLE',
@@ -783,24 +797,13 @@ export default function App() {
       errors: drc.errors.length,
       warnings: drc.warnings.length,
     }));
-    if (activeProject) {
-      try {
-        await api.saveSchematic(activeProject.id, nextGraph);
-        setDiskRefresh((n) => n + 1);
-        setDebugServerMap(null);
-      } catch (err) {
-        pushLocalLog('output', 'stderr', `Example save error: ${err instanceof Error ? err.message : String(err)}`);
-      }
-    }
     pushLocalLog(
       'output',
       drc.errors.length > 0 ? 'stderr' : 'info',
-      `[Example] Loaded "${preset.title}" (${nextGraph.nodes.length} blocks, ${nextGraph.edges.length} wires, DRC: ${drc.errors.length} error(s), ${drc.warnings.length} warning(s)).`
+      `[Example] Created new project "${detail.name}" from "${preset.title}" (${nextGraph.nodes.length} blocks, ${nextGraph.edges.length} wires, DRC: ${drc.errors.length} error(s), ${drc.warnings.length} warning(s)).`
     );
     setBottomTab('output');
     setBottomCollapsed(false);
-    setOpenMenu(null);
-    setExamplesSubmenuOpen(false);
   };
 
   // Resizable splitter handlers
@@ -1844,6 +1847,11 @@ export default function App() {
         onOpenProject={handleOpenProject}
         onCreateProject={handleCreateProject}
         onDeleteProject={handleDeleteProject}
+      />
+      <ExampleProjectModal
+        preset={pendingExample}
+        onClose={() => setPendingExample(null)}
+        onConfirm={handleConfirmCreateFromExample}
       />
     </div>
   );

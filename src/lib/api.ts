@@ -43,10 +43,10 @@ export const api = {
       method: 'POST',
     }),
   listProjects: () => requestJson<ProjectSummary[]>('/api/projects'),
-  createProject: (name: string, empty = false) =>
+  createProject: (name: string, empty = false, schematic?: SchematicGraph) =>
     requestJson<ProjectDetail>('/api/projects', {
       method: 'POST',
-      body: JSON.stringify({ name, empty }),
+      body: JSON.stringify({ name, empty, ...(schematic ? { schematic } : {}) }),
     }),
   getProject: (id: string) => requestJson<ProjectDetail>(`/api/projects/${encodeURIComponent(id)}`),
   deleteProject: (id: string) =>

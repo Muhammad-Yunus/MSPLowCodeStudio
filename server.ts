@@ -92,11 +92,6 @@ const settingsUpdateSchema = z.object({
   uartBaud: z.number().int().min(1200).max(3000000).optional(),
 });
 
-const createProjectSchema = z.object({
-  name: z.string().min(1).max(100),
-  empty: z.boolean().optional(),
-});
-
 const schematicUpdateSchema = z.object({
   nodes: z.array(
     z.object({
@@ -130,6 +125,12 @@ const schematicUpdateSchema = z.object({
     y: z.number(),
     zoom: z.number().min(0.25).max(3),
   }),
+});
+
+const createProjectSchema = z.object({
+  name: z.string().min(1).max(100),
+  empty: z.boolean().optional(),
+  schematic: schematicUpdateSchema.optional(),
 });
 
 // ---------------- Settings API ----------------
@@ -237,9 +238,11 @@ app.post('/api/projects', (req, res) => {
     const displayName = rawName.endsWith('.mlc') ? rawName : `${rawName}.mlc`;
     const projectDir = resolveSafeSubpath(settings.workspaceDir, slug);
     const now = new Date().toISOString();
-    const graph: SchematicGraph = parsed.data.empty
-      ? createBlankSchematic()
-      : createStarterSchematic();
+    const graph: SchematicGraph = parsed.data.schematic
+      ? (parsed.data.schematic as SchematicGraph)
+      : parsed.data.empty
+        ? createBlankSchematic()
+        : createStarterSchematic();
     const generated = generateProjectCode(displayName, graph);
     const pins = extractPinAssignments(slug, graph);
 
