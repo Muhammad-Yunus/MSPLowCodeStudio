@@ -5,6 +5,7 @@ import {
   RefreshCw,
   Send,
   Trash2,
+  Clock,
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import type { LogMessage } from '../../shared/types.ts';
@@ -234,6 +235,17 @@ interface LiveTelemetryPanelProps {
 }
 
 const BAUD_RATES = [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600];
+let savedShowTime = false;
+
+function formatLogTime(ts: string): string {
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return ts;
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const ss = String(d.getSeconds()).padStart(2, '0');
+  const ms = String(d.getMilliseconds()).padStart(3, '0');
+  return `${hh}:${mm}:${ss}.${ms}`;
+}
 
 export const LiveTelemetryPanel: React.FC<LiveTelemetryPanelProps> = ({
   logs,
@@ -248,11 +260,19 @@ export const LiveTelemetryPanel: React.FC<LiveTelemetryPanelProps> = ({
     serialSession.connected ? serialSession.baudRate : defaultBaud || 115200
   );
   const [lineEnding, setLineEnding] = useState<'none' | 'nl' | 'cr' | 'nlcr'>('nlcr');
+  const [showTime, setShowTime] = useState<boolean>(savedShowTime);
   const [connected, setConnected] = useState<boolean>(serialSession.connected);
   const [busy, setBusy] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [txInput, setTxInput] = useState('');
   const logEndRef = useRef<HTMLDivElement>(null);
+
+  const handleToggleShowTime = () => {
+    setShowTime((prev) => {
+      savedShowTime = !prev;
+      return savedShowTime;
+    });
+  };
 
   const scanPorts = async () => {
     setScanning(true);
@@ -480,15 +500,32 @@ export const LiveTelemetryPanel: React.FC<LiveTelemetryPanelProps> = ({
           </select>
         </div>
 
-        <button
-          type="button"
-          onClick={onClearLogs}
-          title="Clear serial monitor"
-          className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] border border-[#d0d7de] bg-white text-[#57606a] hover:text-[#000000] hover:bg-[#eaeef2] cursor-pointer"
-        >
-          <Trash2 className="w-3 h-3" />
-          Clear
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={handleToggleShowTime}
+            aria-pressed={showTime}
+            title="Toggle millisecond timestamps (HH:mm:ss.SSS)"
+            className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] border cursor-pointer whitespace-nowrap ${
+              showTime
+                ? 'border-[#CC0000] bg-[#fdecec] text-[#CC0000] font-medium'
+                : 'border-[#d0d7de] bg-white text-[#57606a] hover:text-[#000000] hover:bg-[#eaeef2]'
+            }`}
+          >
+            <Clock className="w-3 h-3" />
+            Show Time
+          </button>
+
+          <button
+            type="button"
+            onClick={onClearLogs}
+            title="Clear serial monitor"
+            className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] border border-[#d0d7de] bg-white text-[#57606a] hover:text-[#000000] hover:bg-[#eaeef2] cursor-pointer"
+          >
+            <Trash2 className="w-3 h-3" />
+            Clear
+          </button>
+        </div>
       </div>
 
       {/* Received / Transmitted Serial Log Output */}
@@ -516,6 +553,11 @@ export const LiveTelemetryPanel: React.FC<LiveTelemetryPanelProps> = ({
                             : 'text-[#4b5563]'
                 }
               >
+                {showTime && (
+                  <span className="text-[#8c959f] tabular-nums mr-2 select-none">
+                    {formatLogTime(l.timestamp)}
+                  </span>
+                )}
                 {l.text}
               </div>
             ))}
