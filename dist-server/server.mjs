@@ -5037,8 +5037,13 @@ function generateProjectCode(projectName, graph) {
     ` */`,
     `const SYSCTL = scripting.addModule("/ti/driverlib/SYSCTL");`,
     `SYSCTL.forceDefaultClkConfig = true;`,
-    `SYSCTL.MCLKSource = "${usePll ? "HSCLK" : "SYSOSC"}";`,
-    ...usePll ? [`SYSCTL.HSCLKSource = "SYSPLLCLK2X";`] : [],
+    ...usePll ? [
+      `SYSCTL.SYSPLL_Pdiv = 2;`,
+      `SYSCTL.SYSPLL_Qdiv = ${pll.qdiv + 1};`,
+      `SYSCTL.SYSPLL_CLK2XEn = true;`,
+      `SYSCTL.HSCLKSource = "SYSPLLCLK2X";`,
+      `SYSCTL.MCLKSource = "HSCLK";`
+    ] : [`SYSCTL.MCLKSource = "SYSOSC";`],
     ``
   ];
   const syscfgGpioPins = pinNodes.filter(
