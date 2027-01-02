@@ -10,7 +10,13 @@ import { api } from '../lib/api.ts';
 import type { LogMessage } from '../../shared/types.ts';
 
 interface SerialPortLike {
-  open: (opts: { baudRate: number; dataBits?: number; stopBits?: number; parity?: 'none' | 'even' | 'odd' }) => Promise<void>;
+  open: (opts: {
+    baudRate: number;
+    dataBits?: number;
+    stopBits?: number;
+    parity?: 'none' | 'even' | 'odd';
+    bufferSize?: number;
+  }) => Promise<void>;
   close: () => Promise<void>;
   readable: ReadableStream<Uint8Array> | null;
   writable: WritableStream<Uint8Array> | null;
@@ -110,6 +116,7 @@ async function startReadLoop(port: SerialPortLike) {
     }
   };
 
+  let overrunRecover = false;
   let loop: Promise<void> | null = null;
   loop = (async () => {
     try {
@@ -133,7 +140,13 @@ async function startReadLoop(port: SerialPortLike) {
       }
     } catch (err) {
       if (serialSession.port === port) {
-        pushSessionLog('stderr', `Serial read error: ${err instanceof Error ? err.message : String(err)}`);
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.toLowerCase().includes('buffer overrun')) {
+          overrunRecover = true;
+          pushSessionLog('stderr', `Serial read error: ${msg} — reattaching reader (reflash latest firmware to throttle TX).`);
+        } else {
+          pushSessionLog('stderr', `Serial read error: ${msg}`);
+        }
       }
     } finally {
       flushPending();
@@ -148,6 +161,13 @@ async function startReadLoop(port: SerialPortLike) {
       }
       if (loop && serialSession.readLoop === loop) {
         serialSession.readLoop = null;
+      }
+      if (overrunRecover && serialSession.port === port && port.readable && !port.readable.locked) {
+        setTimeout(() => {
+          if (serialSession.port === port && port.readable && !port.readable.locked && !serialSession.reader) {
+            void startReadLoop(port);
+          }
+        }, 50);
       }
     }
   })();
@@ -335,7 +355,7 @@ export const LiveTelemetryPanel: React.FC<LiveTelemetryPanelProps> = ({
         reattached = true;
       } else {
         try {
-          await port.open({ baudRate, dataBits: 8, stopBits: 1, parity: 'none' });
+          await port.open({ baudRate, dataBits: 8, stopBits: 1, parity: 'none', bufferSize: 16384 });
         } catch (openErr) {
           const openMsg = openErr instanceof Error ? openErr.message : String(openErr);
           if (openMsg.toLowerCase().includes('already open') && (port.readable !== null || port.writable !== null)) {
