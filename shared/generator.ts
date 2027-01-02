@@ -2126,6 +2126,7 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
     `SYSCTL.forceDefaultClkConfig = true;`,
     ...(usePll
       ? [
+          `SYSCTL.waitState = "2";`,
           `SYSCTL.SYSPLL_Pdiv = 2;`,
           `SYSCTL.SYSPLL_Qdiv = ${pll.qdiv + 1};`,
           `SYSCTL.SYSPLL_CLK2XEn = true;`,
