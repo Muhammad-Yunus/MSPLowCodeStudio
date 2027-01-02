@@ -769,7 +769,7 @@ var WEACT_BOARD_PINS = [
   { pinName: "GND_R2", silkLabel: "G", side: "right", index: 1, isGpio: false, functions: ["GND"], imgX: RIGHT_X, imgY: ROW_YS[1] },
   { pinName: "3V3_1", silkLabel: "3V3", side: "right", index: 2, isGpio: false, functions: ["3.3V OUT"], imgX: RIGHT_X, imgY: ROW_YS[2] },
   { pinName: "3V3_2", silkLabel: "3V3", side: "right", index: 3, isGpio: false, functions: ["3.3V OUT"], imgX: RIGHT_X, imgY: ROW_YS[3] },
-  { pinName: "PA12", silkLabel: "A12", side: "right", index: 4, isGpio: true, functions: ["GPIO", "TIMA0_C0", "TIMG0_C0", "SPI0_SCLK", "UART3_TX", "CANFD0_TX"], imgX: RIGHT_X, imgY: ROW_YS[4] },
+  { pinName: "PA12", silkLabel: "A12", side: "right", index: 4, isGpio: true, functions: ["GPIO", "TIMG0_C0", "SPI0_SCLK", "UART3_TX", "CANFD0_TX"], imgX: RIGHT_X, imgY: ROW_YS[4] },
   { pinName: "PA11", silkLabel: "A11", side: "right", index: 5, isGpio: true, functions: ["GPIO", "UART0_RX", "I2C0_SCL", "SPI0_SCLK", "TIMA0_C2"], imgX: RIGHT_X, imgY: ROW_YS[5] },
   { pinName: "PA10", silkLabel: "A10", side: "right", index: 6, isGpio: true, functions: ["GPIO", "UART0_TX", "I2C0_SDA", "SPI0_POCI", "TIMG0_C1", "TIMA1_C1"], imgX: RIGHT_X, imgY: ROW_YS[6] },
   { pinName: "PA9", silkLabel: "A9", side: "right", index: 7, isGpio: true, functions: ["GPIO", "UART1_RX", "SPI0_PICO", "TIMA0_C1", "I2C0_SDA"], imgX: RIGHT_X, imgY: ROW_YS[7] },
@@ -902,7 +902,7 @@ var COMPONENT_CATALOG = [
     theme: "minimal_pin",
     symbol: "pin_pwm",
     ports: [{ id: "in", label: "pwm", direction: "in", domain: "digital", side: "left", yOffset: 16 }],
-    defaultParams: { pin: "PA12", signal: "TIMA0_C0", comment: "LED Red" },
+    defaultParams: { pin: "PA8", signal: "TIMA0_C0", comment: "LED Red" },
     paramSchema: [
       { key: "pin", label: "Package Pin", type: "pin" },
       { key: "signal", label: "Signal Function", type: "text" },
@@ -1921,14 +1921,14 @@ function createStarterSchematic() {
         id: "pin_led_red",
         type: "pin_pwm_out",
         label: "Pin_LED_RED",
-        subtitle: "[PA12 / TIMA0_C0]",
+        subtitle: "[PA8 / TIMA0_C0]",
         x: 608,
         y: 448,
-        pin: "PA12",
+        pin: "PA8",
         peripheral: "TIMA0",
         signal: "TIMA0_C0",
         direction: "OUTPUT",
-        params: { pin: "PA12", signal: "TIMA0_C0", comment: "LED Red" }
+        params: { pin: "PA8", signal: "TIMA0_C0", comment: "LED Red" }
       },
       {
         id: "uart_tx_1",
@@ -2139,7 +2139,6 @@ var MSPM0G3507_PINMUX = {
       g("IOMUX_PINCM34", "GPIO_OUT", "UNCONNECTED", "gpio"),
       g("IOMUX_PINCM34", "GPIO_IN", "UNCONNECTED", "gpio"),
       g("IOMUX_PINCM34", "TIMG0_C0", "TIMG0_CCP0", "pwm"),
-      g("IOMUX_PINCM34", "TIMA0_C0", "TIMA0_CCP0", "pwm"),
       g("IOMUX_PINCM34", "SPI0_SCLK", "SPI0_SCLK", "spi"),
       g("IOMUX_PINCM34", "UART3_TX", "UART3_TX", "uart_tx"),
       g("IOMUX_PINCM34", "CANFD0_TX", "CANFD0_CANTX", "mcan_tx")
@@ -3950,12 +3949,12 @@ function generateProjectCode(projectName, graph) {
       cLines.push(`    ${api}_setClockConfig(${id}_INST, (${api}_ClockConfig *) &clk_${id});`);
       cLines.push(`    ${api}_initPWMMode(${id}_INST, (${api}_PWMConfig *) &cfg_${id});`);
       cLines.push(`    ${api}_setCaptureCompareOutCtl(${id}_INST, ${outMode}, DL_TIMER_CC_OCTL_INV_OUT_DISABLED, DL_TIMER_CC_OCTL_SRC_FUNCVAL, ${ccEnum});`);
-      cLines.push(`    ${api}_setCaptureCompareUpdateMethod(${id}_INST, DL_TIMER_CC_UPDATE_METHOD_IMMEDIATE, ${ccEnum});`);
+      cLines.push(`    ${api}_setCaptCompUpdateMethod(${id}_INST, DL_TIMER_CC_UPDATE_METHOD_IMMEDIATE, ${ccEnum});`);
       cLines.push(`    ${api}_setCaptureCompareValue(${id}_INST, ${id}_DEFAULT_CC, ${ccEnum});`);
       const hasPwm1 = getConnectedTargets(graph, node.id, "pwm1").length > 0;
       if (hasPwm1 && ccEnum !== "DL_TIMER_CC_1_INDEX") {
         cLines.push(`    ${api}_setCaptureCompareOutCtl(${id}_INST, DL_TIMER_CC_OCTL_INIT_VAL_LOW, DL_TIMER_CC_OCTL_INV_OUT_DISABLED, DL_TIMER_CC_OCTL_SRC_FUNCVAL, DL_TIMER_CC_1_INDEX);`);
-        cLines.push(`    ${api}_setCaptureCompareUpdateMethod(${id}_INST, DL_TIMER_CC_UPDATE_METHOD_IMMEDIATE, DL_TIMER_CC_1_INDEX);`);
+        cLines.push(`    ${api}_setCaptCompUpdateMethod(${id}_INST, DL_TIMER_CC_UPDATE_METHOD_IMMEDIATE, DL_TIMER_CC_1_INDEX);`);
         cLines.push(`    ${api}_setCaptureCompareValue(${id}_INST, ${id}_DEFAULT_CC, DL_TIMER_CC_1_INDEX);`);
       }
       if (getConnectedTargets(graph, node.id, "isr").some((n) => n.type === "isr_event")) {
@@ -4277,8 +4276,12 @@ function generateProjectCode(projectName, graph) {
     cLines.push(`    float deriv = (dt_s > 0.0f) ? ((err - ctx->prev_err) / dt_s) : 0.0f;`);
     cLines.push(`    ctx->prev_err = err;`);
     cLines.push(`    float u = (ctx->kp * err) + (ctx->ki * ctx->integral) + (ctx->kd * deriv);`);
-    cLines.push(`    if (u > ctx->out_max) u = ctx->out_max;`);
-    cLines.push(`    if (u < -ctx->out_max) u = -ctx->out_max;`);
+    cLines.push(`    if (u > ctx->out_max) {`);
+    cLines.push(`        u = ctx->out_max;`);
+    cLines.push(`    }`);
+    cLines.push(`    if (u < -ctx->out_max) {`);
+    cLines.push(`        u = -ctx->out_max;`);
+    cLines.push(`    }`);
     cLines.push(`    return u;`);
     cLines.push(`}`, ``);
   }

@@ -64,6 +64,8 @@ import {
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
+  Undo2,
+  Redo2,
 } from 'lucide-react';
 import {
   COMPONENT_CATALOG,
@@ -219,6 +221,12 @@ export default function App() {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [activeProject, setActiveProject] = useState<ProjectDetail | null>(null);
   const [graph, setGraph] = useState<SchematicGraph>(DEFAULT_GRAPH);
+  const graphRef = useRef<SchematicGraph>(DEFAULT_GRAPH);
+  const undoStackRef = useRef<SchematicGraph[]>([]);
+  const redoStackRef = useRef<SchematicGraph[]>([]);
+  const pendingUndoSnapshotRef = useRef<{ snapshot: SchematicGraph; key: string } | null>(null);
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -326,6 +334,12 @@ export default function App() {
           const detail = await api.getProject(projList[0].id);
           if (!active) return;
           setActiveProject(detail);
+          graphRef.current = detail.schematic;
+          undoStackRef.current = [];
+          redoStackRef.current = [];
+          pendingUndoSnapshotRef.current = null;
+          setCanUndo(false);
+          setCanRedo(false);
           setGraph(detail.schematic);
         }
       } catch (err) {
@@ -393,18 +407,101 @@ export default function App() {
     [pushLocalLog]
   );
 
+  const syncHistoryFlags = useCallback(() => {
+    setCanUndo(undoStackRef.current.length > 0);
+    setCanRedo(redoStackRef.current.length > 0);
+  }, []);
+
+  const resetGraph = useCallback((next: SchematicGraph) => {
+    graphRef.current = next;
+    undoStackRef.current = [];
+    redoStackRef.current = [];
+    pendingUndoSnapshotRef.current = null;
+    setCanUndo(false);
+    setCanRedo(false);
+    setGraph(next);
+  }, []);
+
+  const graphContentKey = (g: SchematicGraph) =>
+    JSON.stringify({ nodes: g.nodes, edges: g.edges });
+
   const updateGraph = useCallback(
     (updater: (prev: SchematicGraph) => SchematicGraph, commit = true) => {
-      setGraph((prev) => {
-        const next = updater(prev);
-        if (commit && activeProject) {
+      const prev = graphRef.current;
+      const next = updater(prev);
+      if (next === prev) return;
+      const prevKey = graphContentKey(prev);
+      const nextKey = graphContentKey(next);
+
+      if (!commit) {
+        if (prevKey !== nextKey && pendingUndoSnapshotRef.current === null) {
+          pendingUndoSnapshotRef.current = { snapshot: prev, key: prevKey };
+        }
+      } else {
+        const pending = pendingUndoSnapshotRef.current;
+        pendingUndoSnapshotRef.current = null;
+        const beforeSnap = pending ? pending.snapshot : prev;
+        const beforeKey = pending ? pending.key : prevKey;
+        if (beforeKey !== nextKey) {
+          undoStackRef.current.push(beforeSnap);
+          if (undoStackRef.current.length > 100) {
+            undoStackRef.current.shift();
+          }
+          redoStackRef.current = [];
+          syncHistoryFlags();
+        }
+        if (activeProject) {
           persistSchematic(activeProject.id, next);
         }
-        return next;
-      });
+      }
+
+      graphRef.current = next;
+      setGraph(next);
     },
-    [activeProject, persistSchematic]
+    [activeProject, persistSchematic, syncHistoryFlags]
   );
+
+  const handleUndo = useCallback(() => {
+    if (undoStackRef.current.length === 0) return;
+    const prevSnap = undoStackRef.current.pop()!;
+    const current = graphRef.current;
+    redoStackRef.current.push(current);
+    pendingUndoSnapshotRef.current = null;
+    const restored: SchematicGraph = { ...prevSnap, viewport: current.viewport };
+    graphRef.current = restored;
+    setGraph(restored);
+    syncHistoryFlags();
+    if (selectedNodeId && !restored.nodes.some((n) => n.id === selectedNodeId)) {
+      setSelectedNodeId(null);
+    }
+    if (selectedEdgeId && !restored.edges.some((e) => e.id === selectedEdgeId)) {
+      setSelectedEdgeId(null);
+    }
+    if (activeProject) {
+      persistSchematic(activeProject.id, restored);
+    }
+  }, [activeProject, persistSchematic, selectedNodeId, selectedEdgeId, syncHistoryFlags]);
+
+  const handleRedo = useCallback(() => {
+    if (redoStackRef.current.length === 0) return;
+    const nextSnap = redoStackRef.current.pop()!;
+    const current = graphRef.current;
+    undoStackRef.current.push(current);
+    pendingUndoSnapshotRef.current = null;
+    const restored: SchematicGraph = { ...nextSnap, viewport: current.viewport };
+    graphRef.current = restored;
+    setGraph(restored);
+    syncHistoryFlags();
+    if (selectedNodeId && !restored.nodes.some((n) => n.id === selectedNodeId)) {
+      setSelectedNodeId(null);
+    }
+    if (selectedEdgeId && !restored.edges.some((e) => e.id === selectedEdgeId)) {
+      setSelectedEdgeId(null);
+    }
+    if (activeProject) {
+      persistSchematic(activeProject.id, restored);
+    }
+  }, [activeProject, persistSchematic, selectedNodeId, selectedEdgeId, syncHistoryFlags]);
 
   const addComponentAt = useCallback(
     (type: string, x?: number, y?: number) => {
@@ -491,11 +588,27 @@ export default function App() {
     [selectedEdgeId, updateGraph]
   );
 
-  // Keyboard delete shortcut
+  // Keyboard shortcuts: Undo / Redo / Delete / Escape
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+      if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) {
+        return;
+      }
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && !e.altKey) {
+        const key = e.key.toLowerCase();
+        if (key === 'z' && !e.shiftKey) {
+          e.preventDefault();
+          handleUndo();
+          return;
+        }
+        if ((key === 'z' && e.shiftKey) || key === 'y') {
+          e.preventDefault();
+          handleRedo();
+          return;
+        }
+      }
       if (e.key === 'Delete' || e.key === 'Backspace') {
         if (selectedNodeId) handleDeleteNode(selectedNodeId);
         else if (selectedEdgeId) handleDeleteEdge(selectedEdgeId);
@@ -506,7 +619,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedNodeId, selectedEdgeId, handleDeleteNode, handleDeleteEdge]);
+  }, [selectedNodeId, selectedEdgeId, handleDeleteNode, handleDeleteEdge, handleUndo, handleRedo]);
 
   // Real Backend Actions
   const handleRunDrc = () => {
@@ -739,7 +852,7 @@ export default function App() {
     try {
       const detail = await api.getProject(id);
       setActiveProject(detail);
-      setGraph(detail.schematic);
+      resetGraph(detail.schematic);
       setSelectedNodeId(null);
       setSelectedEdgeId(null);
       setCliProblems([]);
@@ -754,7 +867,7 @@ export default function App() {
     const list = await api.listProjects();
     setProjects(list);
     setActiveProject(detail);
-    setGraph(detail.schematic);
+    resetGraph(detail.schematic);
     setSelectedNodeId(null);
     setSelectedEdgeId(null);
   };
@@ -782,7 +895,7 @@ export default function App() {
     const list = await api.listProjects();
     setProjects(list);
     setActiveProject(detail);
-    setGraph(detail.schematic);
+    resetGraph(detail.schematic);
     setSelectedNodeId(null);
     setSelectedEdgeId(null);
     setSelectedBoardPin(null);
@@ -896,6 +1009,8 @@ export default function App() {
       { label: 'Settings...', icon: <Settings className="w-3.5 h-3.5 text-[#57606a]" />, action: () => setSettingsOpen(true) },
     ],
     Edit: [
+      { label: 'Undo (Ctrl+Z)', icon: <Undo2 className="w-3.5 h-3.5 text-[#57606a]" />, action: handleUndo },
+      { label: 'Redo (Ctrl+Y)', icon: <Redo2 className="w-3.5 h-3.5 text-[#57606a]" />, action: handleRedo },
       { label: 'Select Tool', icon: <MousePointer2 className="w-3.5 h-3.5 text-[#57606a]" />, action: () => setTool('select') },
       { label: 'Wire Tool', icon: <GitBranch className="w-3.5 h-3.5 text-[#57606a]" />, action: () => setTool('wire') },
       { label: 'Probe Tool', icon: <Activity className="w-3.5 h-3.5 text-[#57606a]" />, action: () => setTool('probe') },
@@ -1413,6 +1528,10 @@ export default function App() {
                   if (id) setInspectorTab('properties');
                 }}
                 onUpdateGraph={updateGraph}
+                canUndo={canUndo}
+                canRedo={canRedo}
+                onUndo={handleUndo}
+                onRedo={handleRedo}
                 onDropComponent={addComponentAt}
                 onWireRejected={(msg) => {
                   pushLocalLog('output', 'stderr', `[DRC Blocked] ${msg}`);

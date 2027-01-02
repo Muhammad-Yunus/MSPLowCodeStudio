@@ -192,7 +192,6 @@ export const MSPM0G3507_PINMUX: Record<string, PinMuxInfo> = {
       g('IOMUX_PINCM34', 'GPIO_OUT', 'UNCONNECTED', 'gpio'),
       g('IOMUX_PINCM34', 'GPIO_IN', 'UNCONNECTED', 'gpio'),
       g('IOMUX_PINCM34', 'TIMG0_C0', 'TIMG0_CCP0', 'pwm'),
-      g('IOMUX_PINCM34', 'TIMA0_C0', 'TIMA0_CCP0', 'pwm'),
       g('IOMUX_PINCM34', 'SPI0_SCLK', 'SPI0_SCLK', 'spi'),
       g('IOMUX_PINCM34', 'UART3_TX', 'UART3_TX', 'uart_tx'),
       g('IOMUX_PINCM34', 'CANFD0_TX', 'CANFD0_CANTX', 'mcan_tx'),

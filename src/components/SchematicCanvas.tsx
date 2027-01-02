@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { MousePointer2, GitBranch, Activity, Plus, Minus, Trash2, Maximize } from 'lucide-react';
+import { MousePointer2, GitBranch, Activity, Plus, Minus, Trash2, Maximize, Undo2, Redo2 } from 'lucide-react';
 import { DOMAIN_COLORS, getComponentDef, getNodeGeometry, GRID_SIZE, snapToGrid } from '../../shared/catalog.ts';
 import { checkWireCompatibility } from '../../shared/drc.ts';
 import type {
@@ -33,6 +33,10 @@ interface SchematicCanvasProps {
   onSelectNode: (nodeId: string | null) => void;
   onSelectEdge: (edgeId: string | null) => void;
   onUpdateGraph: (updater: (prev: SchematicGraph) => SchematicGraph, commit?: boolean) => void;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  onUndo?: () => void;
+  onRedo?: () => void;
   onDropComponent: (type: string, x: number, y: number) => void;
   onWireRejected: (message: string) => void;
   onProbeInspect: (target: { kind: 'node' | 'edge'; label: string; info: string }) => void;
@@ -61,6 +65,10 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
   onSelectNode,
   onSelectEdge,
   onUpdateGraph,
+  canUndo = false,
+  canRedo = false,
+  onUndo,
+  onRedo,
   onDropComponent,
   onWireRejected,
   onProbeInspect,
@@ -475,37 +483,64 @@ export const SchematicCanvas: React.FC<SchematicCanvasProps> = ({
       onDrop={handleDrop}
     >
       {/* Minimal Floating Toolbar: Select | Wire | Probe */}
-      <div className="absolute top-3 left-3 z-20 flex items-center border border-[#d0d7de] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.06)]">
-        <button
-          type="button"
-          onClick={() => onChangeTool('select')}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-medium border-r border-[#d0d7de] cursor-pointer whitespace-nowrap ${
-            tool === 'select' ? 'bg-[#fdecec] text-[#CC0000]' : 'text-[#000000] hover:bg-[#f3f5f7]'
-          }`}
-        >
-          <MousePointer2 className="w-3.5 h-3.5" />
-          Select
-        </button>
-        <button
-          type="button"
-          onClick={() => onChangeTool('wire')}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-medium border-r border-[#d0d7de] cursor-pointer whitespace-nowrap ${
-            tool === 'wire' ? 'bg-[#fdecec] text-[#CC0000]' : 'text-[#000000] hover:bg-[#f3f5f7]'
-          }`}
-        >
-          <GitBranch className="w-3.5 h-3.5" />
-          Wire
-        </button>
-        <button
-          type="button"
-          onClick={() => onChangeTool('probe')}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-medium cursor-pointer whitespace-nowrap ${
-            tool === 'probe' ? 'bg-[#fdecec] text-[#CC0000]' : 'text-[#000000] hover:bg-[#f3f5f7]'
-          }`}
-        >
-          <Activity className="w-3.5 h-3.5" />
-          Probe
-        </button>
+      <div className="absolute top-3 left-3 z-20 flex items-center gap-2">
+        <div className="flex items-center border border-[#d0d7de] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.06)]">
+          <button
+            type="button"
+            onClick={() => onChangeTool('select')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-medium border-r border-[#d0d7de] cursor-pointer whitespace-nowrap ${
+              tool === 'select' ? 'bg-[#fdecec] text-[#CC0000]' : 'text-[#000000] hover:bg-[#f3f5f7]'
+            }`}
+          >
+            <MousePointer2 className="w-3.5 h-3.5" />
+            Select
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeTool('wire')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-medium border-r border-[#d0d7de] cursor-pointer whitespace-nowrap ${
+              tool === 'wire' ? 'bg-[#fdecec] text-[#CC0000]' : 'text-[#000000] hover:bg-[#f3f5f7]'
+            }`}
+          >
+            <GitBranch className="w-3.5 h-3.5" />
+            Wire
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeTool('probe')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-medium cursor-pointer whitespace-nowrap ${
+              tool === 'probe' ? 'bg-[#fdecec] text-[#CC0000]' : 'text-[#000000] hover:bg-[#f3f5f7]'
+            }`}
+          >
+            <Activity className="w-3.5 h-3.5" />
+            Probe
+          </button>
+        </div>
+
+        {(onUndo || onRedo) && (
+          <div className="flex items-center border border-[#d0d7de] bg-white shadow-[0_1px_2px_rgba(0,0,0,0.06)]">
+            <button
+              type="button"
+              onClick={onUndo}
+              disabled={!canUndo}
+              title="Undo (Ctrl+Z)"
+              aria-label="Undo"
+              className="inline-flex items-center justify-center px-2 py-1.5 border-r border-[#d0d7de] text-[#000000] hover:bg-[#f3f5f7] cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:bg-white"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={onRedo}
+              disabled={!canRedo}
+              title="Redo (Ctrl+Y)"
+              aria-label="Redo"
+              className="inline-flex items-center justify-center px-2 py-1.5 text-[#000000] hover:bg-[#f3f5f7] cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:bg-white"
+            >
+              <Redo2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Delete selected affordance when a node or wire is active */}

@@ -82,7 +82,7 @@ export const WEACT_BOARD_PINS: BoardPinDef[] = [
   { pinName: 'GND_R2', silkLabel: 'G', side: 'right', index: 1, isGpio: false, functions: ['GND'], imgX: RIGHT_X, imgY: ROW_YS[1] },
   { pinName: '3V3_1', silkLabel: '3V3', side: 'right', index: 2, isGpio: false, functions: ['3.3V OUT'], imgX: RIGHT_X, imgY: ROW_YS[2] },
   { pinName: '3V3_2', silkLabel: '3V3', side: 'right', index: 3, isGpio: false, functions: ['3.3V OUT'], imgX: RIGHT_X, imgY: ROW_YS[3] },
-  { pinName: 'PA12', silkLabel: 'A12', side: 'right', index: 4, isGpio: true, functions: ['GPIO', 'TIMA0_C0', 'TIMG0_C0', 'SPI0_SCLK', 'UART3_TX', 'CANFD0_TX'], imgX: RIGHT_X, imgY: ROW_YS[4] },
+  { pinName: 'PA12', silkLabel: 'A12', side: 'right', index: 4, isGpio: true, functions: ['GPIO', 'TIMG0_C0', 'SPI0_SCLK', 'UART3_TX', 'CANFD0_TX'], imgX: RIGHT_X, imgY: ROW_YS[4] },
   { pinName: 'PA11', silkLabel: 'A11', side: 'right', index: 5, isGpio: true, functions: ['GPIO', 'UART0_RX', 'I2C0_SCL', 'SPI0_SCLK', 'TIMA0_C2'], imgX: RIGHT_X, imgY: ROW_YS[5] },
   { pinName: 'PA10', silkLabel: 'A10', side: 'right', index: 6, isGpio: true, functions: ['GPIO', 'UART0_TX', 'I2C0_SDA', 'SPI0_POCI', 'TIMG0_C1', 'TIMA1_C1'], imgX: RIGHT_X, imgY: ROW_YS[6] },
   { pinName: 'PA9', silkLabel: 'A9', side: 'right', index: 7, isGpio: true, functions: ['GPIO', 'UART1_RX', 'SPI0_PICO', 'TIMA0_C1', 'I2C0_SDA'], imgX: RIGHT_X, imgY: ROW_YS[7] },
@@ -222,7 +222,7 @@ export const COMPONENT_CATALOG: ComponentDef[] = [
     theme: 'minimal_pin',
     symbol: 'pin_pwm',
     ports: [{ id: 'in', label: 'pwm', direction: 'in', domain: 'digital', side: 'left', yOffset: 16 }],
-    defaultParams: { pin: 'PA12', signal: 'TIMA0_C0', comment: 'LED Red' },
+    defaultParams: { pin: 'PA8', signal: 'TIMA0_C0', comment: 'LED Red' },
     paramSchema: [
       { key: 'pin', label: 'Package Pin', type: 'pin' },
       { key: 'signal', label: 'Signal Function', type: 'text' },
@@ -1147,7 +1147,7 @@ export function getNodeExecutionRegion(
  *   Filter_1.out --(digital)--> Compare_1.in
  *   Compare_1.isr --(isr)--> ISR_Threshold_Done.in
  *   Clock_1.clk --(clock)--> Filter_1.clk, PWM_1.clk, UART_TX_1.clk
- *   PWM_1.pwm0 --(digital)--> Pin_LED_RED [PA12 / TIMA0_C0]
+ *   PWM_1.pwm0 --(digital)--> Pin_LED_RED [PA8 / TIMA0_C0]
  *   UART_TX_1.tx --(comm)--> Pin_UART_TX [PA10 / UART0_TX]
  * Every coordinate & port anchor is a STRICT multiple of GRID_SIZE (16px).
  */
@@ -1282,14 +1282,14 @@ export function createStarterSchematic(): SchematicGraph {
         id: 'pin_led_red',
         type: 'pin_pwm_out',
         label: 'Pin_LED_RED',
-        subtitle: '[PA12 / TIMA0_C0]',
+        subtitle: '[PA8 / TIMA0_C0]',
         x: 608,
         y: 448,
-        pin: 'PA12',
+        pin: 'PA8',
         peripheral: 'TIMA0',
         signal: 'TIMA0_C0',
         direction: 'OUTPUT',
-        params: { pin: 'PA12', signal: 'TIMA0_C0', comment: 'LED Red' },
+        params: { pin: 'PA8', signal: 'TIMA0_C0', comment: 'LED Red' },
       },
       {
         id: 'uart_tx_1',

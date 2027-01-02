@@ -936,12 +936,12 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
       cLines.push(`    ${api}_setClockConfig(${id}_INST, (${api}_ClockConfig *) &clk_${id});`);
       cLines.push(`    ${api}_initPWMMode(${id}_INST, (${api}_PWMConfig *) &cfg_${id});`);
       cLines.push(`    ${api}_setCaptureCompareOutCtl(${id}_INST, ${outMode}, DL_TIMER_CC_OCTL_INV_OUT_DISABLED, DL_TIMER_CC_OCTL_SRC_FUNCVAL, ${ccEnum});`);
-      cLines.push(`    ${api}_setCaptureCompareUpdateMethod(${id}_INST, DL_TIMER_CC_UPDATE_METHOD_IMMEDIATE, ${ccEnum});`);
+      cLines.push(`    ${api}_setCaptCompUpdateMethod(${id}_INST, DL_TIMER_CC_UPDATE_METHOD_IMMEDIATE, ${ccEnum});`);
       cLines.push(`    ${api}_setCaptureCompareValue(${id}_INST, ${id}_DEFAULT_CC, ${ccEnum});`);
       const hasPwm1 = getConnectedTargets(graph, node.id, 'pwm1').length > 0;
       if (hasPwm1 && ccEnum !== 'DL_TIMER_CC_1_INDEX') {
         cLines.push(`    ${api}_setCaptureCompareOutCtl(${id}_INST, DL_TIMER_CC_OCTL_INIT_VAL_LOW, DL_TIMER_CC_OCTL_INV_OUT_DISABLED, DL_TIMER_CC_OCTL_SRC_FUNCVAL, DL_TIMER_CC_1_INDEX);`);
-        cLines.push(`    ${api}_setCaptureCompareUpdateMethod(${id}_INST, DL_TIMER_CC_UPDATE_METHOD_IMMEDIATE, DL_TIMER_CC_1_INDEX);`);
+        cLines.push(`    ${api}_setCaptCompUpdateMethod(${id}_INST, DL_TIMER_CC_UPDATE_METHOD_IMMEDIATE, DL_TIMER_CC_1_INDEX);`);
         cLines.push(`    ${api}_setCaptureCompareValue(${id}_INST, ${id}_DEFAULT_CC, DL_TIMER_CC_1_INDEX);`);
       }
       if (getConnectedTargets(graph, node.id, 'isr').some((n) => n.type === 'isr_event')) {
