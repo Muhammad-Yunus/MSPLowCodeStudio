@@ -359,7 +359,7 @@ export function buildDebugTargetMap(
             source: 'mmio',
             peripheral: inst,
             registerName: 'CTR',
-            address: (base + 0x1810) >>> 0,
+            address: (base + 0x1800) >>> 0,
             bitMask: 0xffff,
             format: 'dec',
           },
@@ -369,7 +369,7 @@ export function buildDebugTargetMap(
             source: 'mmio',
             peripheral: inst,
             registerName: 'LOAD',
-            address: (base + 0x1804) >>> 0,
+            address: (base + 0x1808) >>> 0,
             bitMask: 0xffff,
             format: 'dec',
           }
@@ -380,7 +380,7 @@ export function buildDebugTargetMap(
 
       case 'pwm_timer': {
         const { inst, base } = getInstanceBase(node, 'TIMA0');
-        const ccOff = node.params.ccChannel === 'CC1' ? 0x1834 : 0x1830;
+        const ccOff = node.params.ccChannel === 'CC1' ? 0x1814 : 0x1810;
         probes.push(
           {
             key: 'cc',
@@ -399,7 +399,7 @@ export function buildDebugTargetMap(
             source: 'mmio',
             peripheral: inst,
             registerName: 'LOAD',
-            address: (base + 0x1804) >>> 0,
+            address: (base + 0x1808) >>> 0,
             format: 'dec',
           },
           {
@@ -408,7 +408,7 @@ export function buildDebugTargetMap(
             source: 'mmio',
             peripheral: inst,
             registerName: 'CTR',
-            address: (base + 0x1810) >>> 0,
+            address: (base + 0x1800) >>> 0,
             format: 'dec',
           }
         );
