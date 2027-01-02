@@ -3622,7 +3622,7 @@ function generateProjectCode(projectName, graph) {
     cLines.push(``);
   }
   for (const u of uartNodes) {
-    cLines.push(`volatile uint32_t g_${sanitizeCIdent(u.label).toUpperCase()}_tx_count = 0U;`);
+    cLines.push(`volatile uint32_t g_${sanitizeCIdent(u.label).toUpperCase()}_tx_count __attribute__((used)) = 0U;`);
   }
   if (uartNodes.length > 0) cLines.push(``);
   cLines.push(`void SYSCFG_DL_init(void) {`);
@@ -4300,9 +4300,67 @@ function generateProjectCode(projectName, graph) {
       cLines.push(`}`, ``);
     }
   }
+  const anyAdcUsesUart = uartNodes.length > 0 && adcNodes.some((adc) => {
+    const dataTargets = getConnectedTargets(graph, adc.id, "data");
+    const flts = dataTargets.filter((n) => n.type === "filter_lp");
+    const cmps = [
+      ...dataTargets.filter((n) => n.type === "compare"),
+      ...flts.flatMap((f) => getConnectedTargets(graph, f.id, "out").filter((n) => n.type === "compare"))
+    ];
+    return dataTargets.some((t) => t.type === "uart") || flts.some((f) => getConnectedTargets(graph, f.id, "out").some((t) => t.type === "uart")) || cmps.length > 0;
+  });
+  if (anyAdcUsesUart) {
+    cLines.push(`static void mls_uart_tx_byte(UART_Regs *uart, volatile uint32_t *tx_count, uint8_t ch) {`);
+    cLines.push(`    uint32_t wait = 0U;`);
+    cLines.push(`    while (DL_UART_Main_isTXFIFOFull(uart) && (wait < 50000U)) {`);
+    cLines.push(`        wait++;`);
+    cLines.push(`    }`);
+    cLines.push(`    if (wait < 50000U) {`);
+    cLines.push(`        DL_UART_Main_transmitData(uart, ch);`);
+    cLines.push(`        (*tx_count)++;`);
+    cLines.push(`    }`);
+    cLines.push(`}`);
+    cLines.push(`static void mls_uart_tx_str(UART_Regs *uart, volatile uint32_t *tx_count, const char *s) {`);
+    cLines.push(`    while (*s != '\\0') {`);
+    cLines.push(`        mls_uart_tx_byte(uart, tx_count, (uint8_t)(*s++));`);
+    cLines.push(`    }`);
+    cLines.push(`}`);
+    cLines.push(`static void mls_uart_tx_u32(UART_Regs *uart, volatile uint32_t *tx_count, uint32_t val) {`);
+    cLines.push(`    char buf[10];`);
+    cLines.push(`    uint32_t len = 0U;`);
+    cLines.push(`    if (val == 0U) {`);
+    cLines.push(`        mls_uart_tx_byte(uart, tx_count, '0');`);
+    cLines.push(`        return;`);
+    cLines.push(`    }`);
+    cLines.push(`    while (val > 0U && len < 10U) {`);
+    cLines.push(`        buf[len++] = (char)('0' + (val % 10U));`);
+    cLines.push(`        val /= 10U;`);
+    cLines.push(`    }`);
+    cLines.push(`    while (len > 0U) {`);
+    cLines.push(`        mls_uart_tx_byte(uart, tx_count, (uint8_t)buf[--len]);`);
+    cLines.push(`    }`);
+    cLines.push(`}`);
+    cLines.push(`static void mls_uart_tx_adc(UART_Regs *uart, volatile uint32_t *tx_count, uint32_t raw, uint32_t max_cnt, uint32_t vref_mv) {`);
+    cLines.push(`    uint32_t mv = (raw * vref_mv) / max_cnt;`);
+    cLines.push(`    mls_uart_tx_str(uart, tx_count, "ADC=");`);
+    cLines.push(`    mls_uart_tx_u32(uart, tx_count, raw);`);
+    cLines.push(`    mls_uart_tx_str(uart, tx_count, " (");`);
+    cLines.push(`    mls_uart_tx_u32(uart, tx_count, mv);`);
+    cLines.push(`    mls_uart_tx_str(uart, tx_count, "mV)\\r\\n");`);
+    cLines.push(`}`, ``);
+  }
   for (const adc of adcNodes) {
     const adcId = sanitizeCIdent(adc.label).toUpperCase();
     const inst = String(adc.params.instance || "ADC0");
+    const adcRes = String(adc.params.resolution || "12-bit");
+    const adcMaxCnt = adcRes === "8-bit" ? 255 : adcRes === "10-bit" ? 1023 : 4095;
+    const adcVrefNodes = getConnectedSources(graph, adc.id, "vref");
+    const adcVrefMv = adcVrefNodes.some((v) => v.params.voltage === "2.5V") ? 2500 : adcVrefNodes.some((v) => v.params.voltage === "1.4V") || adc.params.vrefSource === "VREF_INTERNAL" ? 1400 : 3300;
+    const adcIsHwTriggered = getConnectedSources(graph, adc.id, "soc").some((s) => s.type === "timer_g");
+    const adcScompCycles = Math.max(1, Math.round(Number(adc.params.sampleTimeNs ?? 500) / 250));
+    const adcAvg = Math.max(1, Number(adc.params.averaging || 1));
+    const estSps = 4e6 / ((adcScompCycles + 14) * adcAvg);
+    const uartTxDiv = adcIsHwTriggered ? 1 : Math.max(1, Math.round(estSps / 10));
     const dataTargets = getConnectedTargets(graph, adc.id, "data");
     const connectedFilters = dataTargets.filter((n) => n.type === "filter_lp");
     const connectedCompares = [
@@ -4331,7 +4389,7 @@ function generateProjectCode(projectName, graph) {
         }
       } else if (cmpOutPins.length === 0 && cmpOutRegs.length === 0 && uartNodes.length > 0) {
         const uId = sanitizeCIdent(uartNodes[0].label).toUpperCase();
-        cLines.push(`                DL_UART_Main_transmitData(${uId}_INST, (uint8_t)(${varExpr} >> 4));`);
+        cLines.push(`                mls_uart_tx_adc(${uId}_INST, &g_${uId}_tx_count, (uint32_t)(${varExpr}), ${adcMaxCnt}U, ${adcVrefMv}U);`);
       } else if (cmpOutPins.length === 0 && cmpOutRegs.length === 0) {
         cLines.push(`                __NOP();`);
       }
@@ -4357,7 +4415,17 @@ function generateProjectCode(projectName, graph) {
           cLines.push(`            g_${sanitizeCIdent(tgt.label)} = (uint32_t)${varExpr};`);
         } else if (tgt.type === "uart") {
           const uId = sanitizeCIdent(tgt.label).toUpperCase();
-          cLines.push(`            DL_UART_Main_transmitData(${uId}_INST, (uint8_t)(${varExpr} >> 4));`);
+          if (uartTxDiv > 1) {
+            cLines.push(`            {`);
+            cLines.push(`                static uint32_t _tx_div_${adcId}_${uId} = 0U;`);
+            cLines.push(`                if (++_tx_div_${adcId}_${uId} >= ${uartTxDiv}U) {`);
+            cLines.push(`                    _tx_div_${adcId}_${uId} = 0U;`);
+            cLines.push(`                    mls_uart_tx_adc(${uId}_INST, &g_${uId}_tx_count, (uint32_t)(${varExpr}), ${adcMaxCnt}U, ${adcVrefMv}U);`);
+            cLines.push(`                }`);
+            cLines.push(`            }`);
+          } else {
+            cLines.push(`            mls_uart_tx_adc(${uId}_INST, &g_${uId}_tx_count, (uint32_t)(${varExpr}), ${adcMaxCnt}U, ${adcVrefMv}U);`);
+          }
         } else if (tgt.type === "pwm_timer" && !taskNodes.some((t) => String(t.params.taskCode || "").includes(sanitizeCIdent(tgt.label).toUpperCase()))) {
           const pId = sanitizeCIdent(tgt.label).toUpperCase();
           const pApi = String(tgt.params.instance || "TIMA0").toUpperCase().startsWith("TIMG") ? "DL_TimerG" : "DL_TimerA";
@@ -8272,10 +8340,6 @@ var settingsUpdateSchema = z.object({
   uartPort: z.string().max(120).optional(),
   uartBaud: z.number().int().min(1200).max(3e6).optional()
 });
-var createProjectSchema = z.object({
-  name: z.string().min(1).max(100),
-  empty: z.boolean().optional()
-});
 var schematicUpdateSchema = z.object({
   nodes: z.array(
     z.object({
@@ -8309,6 +8373,11 @@ var schematicUpdateSchema = z.object({
     y: z.number(),
     zoom: z.number().min(0.25).max(3)
   })
+});
+var createProjectSchema = z.object({
+  name: z.string().min(1).max(100),
+  empty: z.boolean().optional(),
+  schematic: schematicUpdateSchema.optional()
 });
 app.get("/api/settings", (_req, res) => {
   try {
@@ -8399,7 +8468,7 @@ app.post("/api/projects", (req, res) => {
     const displayName = rawName.endsWith(".mlc") ? rawName : `${rawName}.mlc`;
     const projectDir = resolveSafeSubpath(settings2.workspaceDir, slug);
     const now = (/* @__PURE__ */ new Date()).toISOString();
-    const graph = parsed.data.empty ? createBlankSchematic() : createStarterSchematic();
+    const graph = parsed.data.schematic ? parsed.data.schematic : parsed.data.empty ? createBlankSchematic() : createStarterSchematic();
     const generated = generateProjectCode(displayName, graph);
     const pins = extractPinAssignments(slug, graph);
     db.insert(projects).values({

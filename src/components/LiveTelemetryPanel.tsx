@@ -58,6 +58,23 @@ function pushSessionLog(stream: LogMessage['stream'], text: string) {
   serialSession.onLog?.(stream, text);
 }
 
+function formatSerialBytes(bytes: number[]): string {
+  let hasBinary = false;
+  let ascii = '';
+  const hexParts: string[] = [];
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i];
+    if ((b >= 0x20 && b <= 0x7e) || b === 0x09) {
+      ascii += String.fromCharCode(b);
+    } else {
+      hasBinary = true;
+      ascii += '.';
+    }
+    hexParts.push(b.toString(16).padStart(2, '0'));
+  }
+  return hasBinary ? `[raw ${bytes.length}B] ${hexParts.join(' ')} | ${ascii}` : ascii;
+}
+
 async function startReadLoop(port: SerialPortLike) {
   if (!port.readable) return;
   if (port.readable.locked) {
@@ -69,8 +86,29 @@ async function startReadLoop(port: SerialPortLike) {
 
   const reader = port.readable.getReader();
   serialSession.reader = reader;
-  const decoder = new TextDecoder();
-  let buffer = '';
+  let pending: number[] = [];
+  let flushTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearFlushTimer = () => {
+    if (flushTimer !== null) {
+      clearTimeout(flushTimer);
+      flushTimer = null;
+    }
+  };
+
+  const flushPending = () => {
+    clearFlushTimer();
+    if (pending.length === 0) return;
+    const chunk = pending;
+    pending = [];
+    // Trim trailing CR if present
+    while (chunk.length > 0 && chunk[chunk.length - 1] === 0x0d) {
+      chunk.pop();
+    }
+    if (chunk.length > 0) {
+      pushSessionLog('stdout', `RX ← ${formatSerialBytes(chunk)}`);
+    }
+  };
 
   let loop: Promise<void> | null = null;
   loop = (async () => {
@@ -78,11 +116,19 @@ async function startReadLoop(port: SerialPortLike) {
       while (serialSession.port === port && serialSession.reader === reader) {
         const { value, done } = await reader.read();
         if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const parts = buffer.split(/\r?\n/);
-        buffer = parts.pop() || '';
-        for (const line of parts) {
-          if (line.length > 0) pushSessionLog('stdout', `RX ← ${line}`);
+        for (let i = 0; i < value.length; i++) {
+          const b = value[i];
+          if (b === 0x0a) {
+            flushPending();
+          } else {
+            pending.push(b);
+            if (pending.length >= 64) {
+              flushPending();
+            }
+          }
+        }
+        if (pending.length > 0 && flushTimer === null) {
+          flushTimer = setTimeout(flushPending, 150);
         }
       }
     } catch (err) {
@@ -90,6 +136,8 @@ async function startReadLoop(port: SerialPortLike) {
         pushSessionLog('stderr', `Serial read error: ${err instanceof Error ? err.message : String(err)}`);
       }
     } finally {
+      flushPending();
+      clearFlushTimer();
       try {
         reader.releaseLock();
       } catch {
