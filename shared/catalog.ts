@@ -378,7 +378,7 @@ export const COMPONENT_CATALOG: ComponentDef[] = [
       { key: 'channel', label: 'Channel (0-12)', type: 'number', min: 0, max: 12 },
       { key: 'resolution', label: 'Resolution', type: 'select', options: [{ value: '12-bit', label: '12-bit' }, { value: '10-bit', label: '10-bit' }, { value: '8-bit', label: '8-bit' }] },
       { key: 'vrefSource', label: 'Reference Source', type: 'select', options: [{ value: 'VREF_INTERNAL', label: 'Internal VREF' }, { value: 'VDDA', label: 'VDDA (3.3V)' }, { value: 'VREF_EXT', label: 'External Pin (PA23)' }] },
-      { key: 'sampleTimeNs', label: 'Sample Time', type: 'number', unit: 'ns', min: 62, max: 10000 },
+      { key: 'sampleTimeNs', label: 'Sample & Hold (SCOMP0)', type: 'number', unit: 'ns', min: 250, max: 255750 },
       { key: 'averaging', label: 'HW Averaging', type: 'select', options: [{ value: '1', label: '1x (Off)' }, { value: '4', label: '4x' }, { value: '16', label: '16x' }, { value: '64', label: '64x' }] },
       { key: 'enableIrq', label: 'Enable MEM0 IRQ', type: 'boolean' },
     ],

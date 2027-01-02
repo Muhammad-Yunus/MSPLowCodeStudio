@@ -780,7 +780,7 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
       if (avg > 1) {
         cLines.push(`    DL_ADC12_configHwAverage(${id}_INST, DL_ADC12_HW_AVG_NUM_ACC_${avg}, DL_ADC12_HW_AVG_DEN_DIV_BY_${avg});`);
       }
-      cLines.push(`    DL_ADC12_setSampleTime0(${id}_INST, ${Math.max(1, Math.round(Number(node.params.sampleTimeNs ?? 500) / 250))}U);`);
+      cLines.push(`    DL_ADC12_setSampleTime0(${id}_INST, ${Math.min(1023, Math.max(1, Math.round(Number(node.params.sampleTimeNs ?? 500) / 250)))}U);`);
       cLines.push(`    DL_ADC12_configConversionMem(${id}_INST, ${id}_ADCMEM_CH0, ${id}_INPUT_CHAN, ${vrefSel}, DL_ADC12_SAMPLE_TIMER_SOURCE_SCOMP0, ${avgEnum}, DL_ADC12_BURN_OUT_SOURCE_DISABLED, DL_ADC12_TRIGGER_MODE_AUTO_NEXT, DL_ADC12_WINDOWS_COMP_MODE_DISABLED);`);
       if (node.params.enableIrq !== false) {
         cLines.push(`    DL_ADC12_clearInterruptStatus(${id}_INST, DL_ADC12_INTERRUPT_MEM0_RESULT_LOADED);`);
@@ -1397,7 +1397,7 @@ export function generateProjectCode(projectName: string, graph: SchematicGraph):
         ? 1400
         : 3300;
     const adcIsHwTriggered = getConnectedSources(graph, adc.id, 'soc').some((s) => s.type === 'timer_g');
-    const adcScompCycles = Math.max(1, Math.round(Number(adc.params.sampleTimeNs ?? 500) / 250));
+    const adcScompCycles = Math.min(1023, Math.max(1, Math.round(Number(adc.params.sampleTimeNs ?? 500) / 250)));
     const adcAvg = Math.max(1, Number(adc.params.averaging || 1));
     const estSps = 4_000_000 / ((adcScompCycles + 14) * adcAvg);
     const uartTxDiv = adcIsHwTriggered ? 1 : Math.max(1, Math.round(estSps / 10));
